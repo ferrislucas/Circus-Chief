@@ -306,6 +306,16 @@ export function SessionsApi(ApiClient) {
       return this._get(`/sessions/${sessionId}/file?path=${encodeURIComponent(filePath)}`);
     },
 
+    /** Rename a file inside the session worktree. Tracked files are staged. */
+    async renameWorktreeFile(sessionId, from, to) {
+      return this._post(`/sessions/${sessionId}/worktree/rename`, { from, to });
+    },
+
+    /** Delete a file inside the session worktree. Tracked files are staged as deletions. */
+    async deleteWorktreeFile(sessionId, path) {
+      return this._post(`/sessions/${sessionId}/worktree/delete`, { path });
+    },
+
     /**
      * Restart a completed or errored session
      * @param {string} id - Session ID

@@ -60,6 +60,14 @@
           class="toolbar-actions"
         >
           <button
+            v-if="fileCount > 0"
+            type="button"
+            class="btn-link files-toggle"
+            @click="treeOpen = !treeOpen"
+          >
+            {{ treeOpen ? 'Hide files' : `Files (${fileCount})` }}
+          </button>
+          <button
             class="btn-link"
             :disabled="loading"
             @click="toggleAllFiles"
@@ -88,76 +96,44 @@
         </p>
       </div>
 
-      <!-- Branch diff section (only in branch compare mode) -->
-      <div
-        v-if="compareMode === 'branch' && branchDiffFiles.length > 0"
-        class="diff-section"
+      <ChangesStage
+        :open="treeOpen"
+        :layout="isNarrow ? 'drawer' : 'dock'"
+        :entries="treeEntries"
+        :selected-key="selectedKey"
+        @close="treeOpen = false"
+        @select="selectTreeFile"
+        @rename="openTreeRename"
+        @delete="openTreeDelete"
       >
-        <h3>Changes vs {{ branchLabel }}</h3>
-        <DiffViewer
-          ref="branchDiffViewer"
-          :files="branchDiffFiles"
-          :external-expanded-state="getExpandedStateForSection('branch')"
-          :default-expanded="false"
+        <ChangesDiffPane
+          ref="diffPane"
+          :compare-mode="compareMode"
+          :branch-label="branchLabel"
+          :branch-diff-files="branchDiffFiles"
+          :staged-files="stagedFiles"
+          :unstaged-files="unstagedFiles"
+          :untracked-files="untrackedFiles"
+          :has-local-changes="Boolean(hasLocalChanges)"
+          :selected-key="selectedKey"
           :session-id="sessionId"
-          @update:expanded-state="handleExpandedStateUpdate('branch', $event)"
+          :get-expanded-state-for-section="getExpandedStateForSection"
+          :handle-expanded-state-update="handleExpandedStateUpdate"
+          @rename-file="fileActions.openRename"
+          @delete-file="fileActions.openDelete"
         />
-      </div>
-
-      <!-- Local changes header (only show in branch mode when there are both branch and local changes) -->
-      <div
-        v-if="compareMode === 'branch' && branchDiffFiles.length > 0 && hasLocalChanges"
-        class="local-changes-header"
-      >
-        <h3>Local Changes (uncommitted)</h3>
-      </div>
-
-      <!-- Diff sections: Only show when there are files -->
-      <div
-        v-if="stagedFiles.length > 0"
-        class="diff-section"
-      >
-        <h3>Staged Changes</h3>
-        <DiffViewer
-          ref="stagedDiffViewer"
-          :files="stagedFiles"
-          :external-expanded-state="getExpandedStateForSection('staged')"
-          :default-expanded="false"
-          :session-id="sessionId"
-          @update:expanded-state="handleExpandedStateUpdate('staged', $event)"
-        />
-      </div>
-
-      <div
-        v-if="unstagedFiles.length > 0"
-        class="diff-section"
-      >
-        <h3>Unstaged Changes</h3>
-        <DiffViewer
-          ref="unstagedDiffViewer"
-          :files="unstagedFiles"
-          :external-expanded-state="getExpandedStateForSection('unstaged')"
-          :default-expanded="false"
-          :session-id="sessionId"
-          @update:expanded-state="handleExpandedStateUpdate('unstaged', $event)"
-        />
-      </div>
-
-      <div
-        v-if="untrackedFiles.length > 0"
-        class="diff-section"
-      >
-        <h3>Untracked Files</h3>
-        <DiffViewer
-          ref="untrackedDiffViewer"
-          :files="untrackedFiles"
-          :external-expanded-state="getExpandedStateForSection('untracked')"
-          :default-expanded="false"
-          :session-id="sessionId"
-          @update:expanded-state="handleExpandedStateUpdate('untracked', $event)"
-        />
-      </div>
+      </ChangesStage>
     </template>
+    <WorktreeFileDialogs
+      :dialog="fileActions.dialog.value"
+      :path="fileActions.activeFile.value?.path || ''"
+      :section="fileActions.activeFile.value?.section || ''"
+      :draft="fileActions.renameDraft.value"
+      :busy="fileActions.busy.value"
+      @cancel="fileActions.cancelDialog"
+      @confirm="confirmFileAction"
+      @update:draft="fileActions.renameDraft.value = $event"
+    />
     <PullConfirmModal
       :is-open="showPullConfirm"
       :loading="syncOperation === 'pull'"
@@ -173,13 +149,17 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { api } from '../api/ApiClient.js';
 import { parseDiff } from '../utils/diffParser.js';
-import DiffViewer from './DiffViewer.vue';
+import { collectDiffEntries } from '../utils/diffFileTree.js';
+import ChangesDiffPane from './ChangesDiffPane.vue';
+import ChangesStage from './ChangesStage.vue';
+import WorktreeFileDialogs from './WorktreeFileDialogs.vue';
 import GitStatusSummary from './GitStatusSummary.vue';
 import PullConfirmModal from './PullConfirmModal.vue';
 import { useUiStore } from '../stores/ui.js';
+import { useWorktreeFileActions } from '../composables/useWorktreeFileActions.js';
 
 const props = defineProps({
   sessionId: { type: String, required: true },
@@ -206,6 +186,22 @@ const syncOperation = ref(null);
 const showPullConfirm = ref(false);
 const operationError = ref(null);
 const uiStore = useUiStore();
+const diffPane = ref(null);
+const treeOpen = ref(false);
+const isNarrow = ref(false);
+const selectedKey = ref('');
+const fileActions = useWorktreeFileActions({
+  getSessionId: () => props.sessionId,
+  fetchChanges,
+  refreshGitStatus: () => {
+    emit('refreshGitStatus');
+    return props.refreshGitStatus ? props.refreshGitStatus({ fetch: false }) : null;
+  },
+  setOperationError: (message) => {
+    operationError.value = message;
+  },
+  uiStore,
+});
 
 const initialLoading = computed(() => loading.value && !hasLoaded.value);
 
@@ -222,15 +218,16 @@ const modeState = ref({
   },
 });
 
-const branchDiffViewer = ref(null);
-const stagedDiffViewer = ref(null);
-const unstagedDiffViewer = ref(null);
-const untrackedDiffViewer = ref(null);
-
 const branchDiffFiles = computed(() => parseDiff(branchDiff.value));
 const stagedFiles = computed(() => parseDiff(staged.value));
 const unstagedFiles = computed(() => parseDiff(unstaged.value));
 const untrackedFiles = computed(() => parseDiff(untracked.value));
+const treeEntries = computed(() => collectDiffEntries({
+  branch: compareMode.value === 'branch' ? branchDiffFiles.value : [],
+  staged: stagedFiles.value,
+  unstaged: unstagedFiles.value,
+  untracked: untrackedFiles.value,
+}));
 const hasLocalChanges = computed(() => staged.value || unstaged.value || untracked.value);
 const hasChanges = computed(() => {
   if (compareMode.value === 'branch') {
@@ -331,28 +328,45 @@ function initializeModeState(mode) {
 // Emit file count whenever it changes
 watch(fileCount, (count) => emit('update:fileCount', count), { immediate: true });
 
+function syncNarrow() {
+  isNarrow.value = window.matchMedia('(max-width: 767px)').matches;
+}
+
+function onTreeKey(event) {
+  if (event.key === 'Escape') treeOpen.value = false;
+}
+
+function selectTreeFile(entry) {
+  selectedKey.value = entry.key;
+  modeState.value[compareMode.value].expandedFiles[entry.key] = true;
+  if (isNarrow.value) treeOpen.value = false;
+  nextTick(() => {
+    const escaped = window.CSS?.escape ? window.CSS.escape(entry.key) : entry.key;
+    document.querySelector(`[data-file-key="${escaped}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function openTreeRename(entry) {
+  fileActions.openRename(entry.section, entry);
+}
+
+function openTreeDelete(entry) {
+  fileActions.openDelete(entry.section, entry);
+}
+
+function confirmFileAction() {
+  if (fileActions.dialog.value === 'delete') fileActions.confirmDelete();
+  else fileActions.confirmRename();
+}
+
 function toggleAllFiles() {
   const targetState = !allExpanded.value;
-  const currentMode = compareMode.value;
-
-  // Update all entries in current mode's expandedFiles
-  const state = modeState.value[currentMode];
+  const state = modeState.value[compareMode.value];
   Object.keys(state.expandedFiles).forEach((key) => {
     state.expandedFiles[key] = targetState;
   });
-
-  // Also call expand/collapse on viewers for immediate UI update
-  if (targetState) {
-    branchDiffViewer.value?.expandAll();
-    stagedDiffViewer.value?.expandAll();
-    unstagedDiffViewer.value?.expandAll();
-    untrackedDiffViewer.value?.expandAll();
-  } else {
-    branchDiffViewer.value?.collapseAll();
-    stagedDiffViewer.value?.collapseAll();
-    unstagedDiffViewer.value?.collapseAll();
-    untrackedDiffViewer.value?.collapseAll();
-  }
+  if (targetState) diffPane.value?.expandAll();
+  else diffPane.value?.collapseAll();
 }
 
 async function fetchChanges() {
@@ -450,12 +464,20 @@ async function fetchDefaultBranch() {
 
 // Watch for compareMode changes and refetch
 watch(compareMode, () => {
+  selectedKey.value = '';
   fetchChanges();
 });
 
 onMounted(() => {
-  // Fetch both default branch and initial changes
+  syncNarrow();
+  window.matchMedia('(max-width: 767px)').addEventListener('change', syncNarrow);
+  window.addEventListener('keydown', onTreeKey);
   Promise.all([fetchDefaultBranch(), fetchChanges()]);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onTreeKey);
+  window.matchMedia('(max-width: 767px)').removeEventListener('change', syncNarrow);
 });
 
 // Expose for testing

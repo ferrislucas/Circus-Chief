@@ -9,8 +9,10 @@
 
     <div
       v-for="(file, fileIndex) in files"
-      :key="fileIndex"
+      :key="`${section}:${file.displayPath}`"
       class="diff-file"
+      :class="{ 'is-selected': selectedKey === `${section}:${file.displayPath}` }"
+      :data-file-key="`${section}:${file.displayPath}`"
     >
       <div
         class="diff-file-header"
@@ -46,6 +48,12 @@
             class="stat-deletions"
           >-{{ file.deletions }}</span>
         </span>
+        <FileActionsMenu
+          :path="file.displayPath"
+          :disabled="file.isDeleted"
+          @rename="$emit('rename-file', file)"
+          @delete="$emit('delete-file', file)"
+        />
         <!-- Copy filename button -->
         <button
           class="copy-button"
@@ -85,6 +93,7 @@
 <script setup>
 import { ref, watch, computed } from 'vue';
 import DiffFileContent from './DiffFileContent.vue';
+import FileActionsMenu from './FileActionsMenu.vue';
 import { api } from '../api/index.js';
 import { isMarkdownFile, isImageFile } from '../utils/markdown.js';
 
@@ -113,9 +122,17 @@ const props = defineProps({
     type: Boolean,
     default: undefined,
   },
+  section: {
+    type: String,
+    default: '',
+  },
+  selectedKey: {
+    type: String,
+    default: '',
+  },
 });
 
-const emit = defineEmits(['update:expandedState']);
+const emit = defineEmits(['update:expandedState', 'rename-file', 'delete-file']);
 
 const expandedFiles = ref({});
 const previewMode = ref({});
@@ -322,6 +339,10 @@ defineExpose({
   border-radius: var(--border-radius);
   margin-bottom: 1rem;
   overflow: hidden;
+}
+
+.diff-file.is-selected {
+  outline: 2px solid var(--color-primary);
 }
 
 .diff-file-header {
