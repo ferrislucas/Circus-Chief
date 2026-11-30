@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { readFileSync, existsSync } from 'fs';
-import { extname, resolve, normalize } from 'path';
 import { sessions, messages, projects, commandRuns, sessionSummaries, attachments } from '../database.js';
 import { getChanges, getChangesBranch } from '../services/diffService.js';
 import * as gitService from '../services/gitService.js';
+import { renameWorktreeFile, deleteWorktreeFile } from '../services/worktreeFiles.js';
+import { sendSessionImage } from './sessionImage.js';
 import { requireSession, requireSessionAndProject } from '../middleware/sessionLookup.js';
 import { commandRunner } from '../services/commandRunner.js';
 import logger from '../logger.js';
@@ -204,6 +204,34 @@ router.get('/:id/changes', requireSessionAndProject, async (req, res) => {
   }
 });
 
+function sendWorktreeResult(res, error) {
+  if (!error) {
+    res.json({ ok: true });
+    return;
+  }
+  res.status(error.status || 500).json({ error: error.message });
+}
+
+router.post('/:id/worktree/rename', requireSessionAndProject, async (req, res) => {
+  try {
+    await renameWorktreeFile(req.workingDirectory, req.body?.from, req.body?.to);
+    invalidateFilesCountCache(req.params.id);
+    sendWorktreeResult(res);
+  } catch (error) {
+    sendWorktreeResult(res, error);
+  }
+});
+
+router.post('/:id/worktree/delete', requireSessionAndProject, async (req, res) => {
+  try {
+    await deleteWorktreeFile(req.workingDirectory, req.body?.path);
+    invalidateFilesCountCache(req.params.id);
+    sendWorktreeResult(res);
+  } catch (error) {
+    sendWorktreeResult(res, error);
+  }
+});
+
 // GET /api/sessions/:id/attachments - Get all attachments for a session
 // Returns attachments regardless of whether they are linked to a message yet
 // (useful for scheduled sessions where files are uploaded before any message exists)
@@ -211,56 +239,10 @@ router.get('/:id/attachments', requireSession, (req, res) => {
   res.json(attachments.getBySessionIdWithoutContent(req.params.id));
 });
 
-// Image MIME types for the file endpoint
-const IMAGE_MIME_TYPES = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.bmp': 'image/bmp',
-  '.ico': 'image/x-icon',
-};
-
 // GET /api/sessions/:id/file - Get a file from the session's working directory
 // Used for displaying images in the diff viewer
-router.get('/:id/file', requireSessionAndProject, (req, res) => {
-  const { path: filePath } = req.query;
-  if (!filePath) {
-    return res.status(400).json({ error: 'path query parameter is required' });
-  }
-
-  // Security: ensure the requested path is within the working directory
-  const fullPath = resolve(req.workingDirectory, filePath);
-  const normalizedDir = normalize(req.workingDirectory);
-  if (!fullPath.startsWith(normalizedDir)) {
-    return res.status(403).json({ error: 'Access denied: path outside working directory' });
-  }
-
-  if (!existsSync(fullPath)) {
-    return res.status(404).json({ error: 'File not found' });
-  }
-
-  try {
-    const ext = extname(fullPath).toLowerCase();
-    const mimeType = IMAGE_MIME_TYPES[ext];
-
-    if (!mimeType) {
-      return res.status(400).json({ error: 'Only image files are supported' });
-    }
-
-    const fileBuffer = readFileSync(fullPath);
-    const base64 = fileBuffer.toString('base64');
-
-    res.json({
-      data: base64,
-      mimeType,
-      filename: filePath,
-    });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+router.get('/:id/file', requireSessionAndProject, async (req, res) => {
+  await sendSessionImage(req, res);
 });
 
 // GET /api/sessions/:id/default-branch - Get the default branch for branch comparison

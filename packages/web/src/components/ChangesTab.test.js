@@ -16,6 +16,8 @@ vi.mock('../api/ApiClient.js', () => ({
       gitStatus: { currentBranch: 'feature', upstreamBranch: 'origin/feature', localChangeCount: 1, behindCount: 0 },
     }),
     pushSessionBranch: vi.fn(),
+    renameWorktreeFile: vi.fn().mockResolvedValue({ ok: true }),
+    deleteWorktreeFile: vi.fn().mockResolvedValue({ ok: true }),
   },
 }));
 
@@ -1407,3 +1409,90 @@ index 1234567..abcdefg 100644
     });
   });
 });
+
+describe('ChangesTab file tree', () => {
+  const diff = [
+    'diff --git a/src/keep.js b/src/keep.js',
+    '--- a/src/keep.js',
+    '+++ b/src/keep.js',
+    '@@ -1 +1,2 @@',
+    ' const x = 1;',
+    '+const y = 2;',
+  ].join('\n');
+
+  function narrowMedia() {
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: String(query).includes('767'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+  }
+
+  async function mountWithDiff(props = {}) {
+    api.getSessionChanges.mockResolvedValue({ staged: diff, unstaged: '', untracked: '' });
+    const wrapper = mount(ChangesTab, {
+      props: { sessionId: 'test-session', ...props },
+      global: { stubs: { DiffViewer: true } },
+    });
+    await flushPromises();
+    await nextTick();
+    return wrapper;
+  }
+
+  it('keeps the tree collapsed until Files is opened', async () => {
+    const wrapper = await mountWithDiff();
+    expect(wrapper.find('.files-toggle').text()).toBe('Files (1)');
+    expect(wrapper.find('.diff-file-tree').exists()).toBe(false);
+    await wrapper.find('.files-toggle').trigger('click');
+    expect(wrapper.find('.diff-file-tree').exists()).toBe(true);
+    expect(wrapper.find('.changes-stage').classes()).toContain('is-docked');
+    expect(wrapper.text()).toContain('keep.js');
+  });
+
+  it('opens a drawer on a narrow viewport and closes it when a file is chosen', async () => {
+    narrowMedia();
+    const wrapper = await mountWithDiff();
+    await wrapper.find('.files-toggle').trigger('click');
+    expect(wrapper.find('.tree-scrim').exists()).toBe(true);
+    expect(wrapper.find('.changes-stage').classes()).toContain('is-drawer');
+    await wrapper.find('.tree-file .tree-row').trigger('click');
+    expect(wrapper.find('.diff-file-tree').exists()).toBe(false);
+    expect(wrapper.vm.modeState.local.expandedFiles['staged:src/keep.js']).toBe(true);
+  });
+
+  it('renames through the dialog and refreshes changes', async () => {
+    const refreshGitStatus = vi.fn();
+    const wrapper = await mountWithDiff({ refreshGitStatus });
+    await wrapper.find('.files-toggle').trigger('click');
+    await wrapper.find('[aria-label="Actions for src/keep.js"]').trigger('click');
+    await wrapper.findAll('button').find((button) => button.text() === 'Rename').trigger('click');
+    expect(wrapper.text()).toContain('Tracked files are staged');
+    await wrapper.find('.wt-path-input').setValue('src/lib/keep.js');
+    await wrapper.findAll('.wt-dialog-actions button').find((button) => button.text() === 'Rename').trigger('click');
+    await flushPromises();
+    expect(api.renameWorktreeFile).toHaveBeenCalledWith('test-session', 'src/keep.js', 'src/lib/keep.js');
+    expect(refreshGitStatus).toHaveBeenCalled();
+    expect(api.getSessionChanges.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('does not delete when confirmation is cancelled and shows a rename error', async () => {
+    api.renameWorktreeFile.mockRejectedValueOnce(new Error('Destination already exists'));
+    const wrapper = await mountWithDiff();
+    await wrapper.find('.files-toggle').trigger('click');
+    await wrapper.find('[aria-label="Actions for src/keep.js"]').trigger('click');
+    await wrapper.findAll('button').find((button) => button.text() === 'Delete').trigger('click');
+    await wrapper.findAll('.wt-dialog-actions button').find((button) => button.text() === 'Cancel').trigger('click');
+    expect(api.deleteWorktreeFile).not.toHaveBeenCalled();
+
+    await wrapper.find('[aria-label="Actions for src/keep.js"]').trigger('click');
+    await wrapper.findAll('button').find((button) => button.text() === 'Rename').trigger('click');
+    await wrapper.findAll('.wt-dialog-actions button').find((button) => button.text() === 'Rename').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Destination already exists');
+  });
+});
+

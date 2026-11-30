@@ -483,6 +483,26 @@ describe('SessionsApi', () => {
     });
   });
 
+  describe('worktree file mutations', () => {
+    it('posts a rename', async () => {
+      mockFetch.mockReturnValue(mockResponse({ ok: true }));
+      await client.renameWorktreeFile('sess-123', 'a.js', 'b.js');
+      expect(mockFetch).toHaveBeenCalledWith('/api/sessions/sess-123/worktree/rename', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ from: 'a.js', to: 'b.js' }),
+      }));
+    });
+
+    it('posts a delete', async () => {
+      mockFetch.mockReturnValue(mockResponse({ ok: true }));
+      await client.deleteWorktreeFile('sess-123', 'a.js');
+      expect(mockFetch).toHaveBeenCalledWith('/api/sessions/sess-123/worktree/delete', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ path: 'a.js' }),
+      }));
+    });
+  });
+
   describe('getSessionDefaultBranch', () => {
     it('sends GET to /sessions/:id/default-branch', async () => {
       mockFetch.mockReturnValue(mockResponse({ branch: 'main' }));
