@@ -71,6 +71,35 @@ test.describe('Session Chat Overlay', () => {
   // Handle Visibility & Interaction
   // ============================================================
 
+  test('chat remains interactive while provider usage is open', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('**/api/providers/allowances', (route) => route.fulfill({
+      json: { snapshots: [], activeProviderIds: [] }, status: 500,
+    }));
+    await navigateAndWait(page, `/sessions/${parentSession.id}`, {
+      waitFor: '[data-testid="session-detail"][data-ready="true"]',
+      timeout: 15000,
+    });
+    await page.getByTestId('provider-allowance-trigger').click();
+    const dialog = page.getByRole('dialog', { name: 'Provider usage' });
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('session-chat-handle').click();
+    const overlay = page.getByTestId('session-chat-overlay');
+    const input = overlay.locator('textarea').first();
+    await input.click();
+    await input.fill('Chat remains interactive');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('Chat remains interactive');
+    await page.keyboard.press('Escape');
+    await expect(overlay).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close provider usage' }).click();
+    await page.getByTestId('session-chat-handle').click();
+    await expect(overlay).toBeVisible();
+    await overlay.locator('textarea').first().click();
+    await expect(overlay.locator('textarea').first()).toBeFocused();
+  });
+
   test('shows tree handle on parent session detail page', async ({ page }) => {
     await navigateAndWait(page, `/sessions/${parentSession.id}`, {
       waitFor: '.session-detail',
