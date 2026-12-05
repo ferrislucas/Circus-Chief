@@ -305,13 +305,13 @@ function trapFocus(event) {
   }
 }
 function handleDocumentKeydown(event) {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !document.querySelector('[data-testid="session-chat-overlay"]')) {
     event.preventDefault();
     close();
   }
 }
 function containFocus(event) {
-  if (isOpen.value && !dialogRef.value?.contains(event.target)) dialogRef.value?.focus();
+  if (isOpen.value && !document.querySelector('[data-testid="session-chat-overlay"]') && !dialogRef.value?.contains(event.target)) dialogRef.value?.focus();
 }
 watch(isOpen, (dialogOpen) => {
   const action = dialogOpen ? 'addEventListener' : 'removeEventListener';
