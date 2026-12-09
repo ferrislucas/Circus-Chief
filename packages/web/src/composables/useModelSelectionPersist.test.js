@@ -4,8 +4,9 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useTiersStore } from '../stores/tiers.js';
 import { useModelSelectionPersist } from './useModelSelectionPersist.js';
 import { useFollowUpModel } from './useFollowUpModel.js';
+import { createOverlaySessionsStore } from '../stores/createOverlaySessionsStore.js';
 
-const mockApi = vi.hoisted(() => ({ getTiers: vi.fn() }));
+const mockApi = vi.hoisted(() => ({ getTiers: vi.fn(), updateSession: vi.fn() }));
 vi.mock('./useApi.js', () => ({ api: mockApi }));
 
 function deferred() {
@@ -36,6 +37,83 @@ const tier = (id, providerId, modelId) => [{ id, members: [{ providerId, modelId
 
 describe('selection persistence ordering', () => {
   beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks(); vi.spyOn(window, 'confirm').mockReturnValue(true); });
+
+  it.each([false, true])('uses the overlay PATCH response for the next confirmation (accept: %s)', async (accept) => {
+    const overlay = createOverlaySessionsStore();
+    overlay.currentSession = { id: 'one', status: 'running', model: 'sonnet', providerId: 'anthropic', agentType: 'claude-code' };
+    mockApi.updateSession.mockResolvedValueOnce({ id: 'one', model: 'gpt', providerId: 'openai', agentType: 'codex' });
+    mockApi.updateSession.mockResolvedValueOnce({ id: 'one', model: 'sonnet', providerId: 'anthropic', agentType: 'claude-code' });
+    const model = ref('sonnet'); const provider = ref('anthropic');
+    const scope = effectScope();
+    scope.run(() => useModelSelectionPersist({ getSessionId: () => 'one', selectedModel: model,
+      selectedProviderId: provider, sessionsStore: overlay, uiStore: { error: vi.fn() },
+      providersStore: { providers: [{ id: 'anthropic', kind: 'anthropic' }, { id: 'openai', kind: 'openai' }] } }));
+    model.value = 'gpt'; provider.value = 'openai';
+    await vi.waitFor(() => expect(overlay.currentSession.agentType).toBe('codex'));
+    window.confirm.mockReturnValue(accept);
+    model.value = 'sonnet'; provider.value = 'anthropic';
+    await vi.waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(2));
+    expect(window.confirm.mock.calls[1][0]).toContain('Switch from Codex to Claude Code?');
+    await vi.waitFor(() => expect(model.value).toBe(accept ? 'sonnet' : 'gpt'));
+    expect(mockApi.updateSession).toHaveBeenCalledTimes(accept ? 2 : 1);
+    scope.stop(); overlay.$cleanup();
+  });
+
+  it.each([
+    ['cancel implicit', false, 'cancel'], ['cancel explicit', true, 'cancel'],
+    ['lookup first', false, 'lookup first'], ['patch first', true, 'patch first'],
+    ['successful write', false, 'success'],
+  ])('restores the last successful selection and intent after %s', async (_label, explicit, outcome) => {
+    const patch = deferred(); const lookup = deferred();
+    const model = ref('sonnet'); const provider = ref('anthropic');
+    const sessions = { currentSession: { id: 'one', model: 'sonnet', providerId: 'anthropic', agentType: 'claude-code' },
+      isDraftSession: () => false, updateSessionModel: vi.fn() };
+    const providers = { providers: [
+      { id: 'anthropic', kind: 'anthropic', models: [{ modelId: 'sonnet' }, { modelId: 'opus' }, { modelId: 'haiku' }] },
+      { id: 'openai', kind: 'openai', models: [{ modelId: 'gpt' }] },
+    ] };
+    const errors = vi.fn(); const scope = effectScope(); let revert = () => {};
+    const { follow, persist } = scope.run(() => {
+      const persistence = useModelSelectionPersist({ getSessionId: () => 'one', selectedModel: model,
+        selectedProviderId: provider, sessionsStore: sessions, providersStore: providers,
+        uiStore: { error: errors }, onRevert: (...args) => revert(...args) });
+      const followUp = useFollowUpModel({ getSessionId: () => 'one', sessionsStore: sessions, providersStore: providers,
+        defaultsStore: { getDefaultsForProject: () => null }, selectedModel: model, selectedProviderId: provider, ...persistence });
+      revert = followUp.onModelPickReverted; return { follow: followUp, persist: persistence };
+    });
+    if (explicit) {
+      sessions.updateSessionModel.mockResolvedValueOnce();
+      model.value = 'haiku'; follow.onUserModelSelected();
+      await vi.waitFor(() => expect(sessions.updateSessionModel).toHaveBeenCalledTimes(1));
+      await nextTick();
+    }
+    sessions.updateSessionModel.mockReturnValueOnce(patch.promise);
+    model.value = 'opus'; follow.onUserModelSelected();
+    await vi.waitFor(() => expect(sessions.updateSessionModel).toHaveBeenCalledTimes(explicit ? 2 : 1));
+    if (outcome.includes('first')) {
+      mockApi.getTiers.mockReturnValueOnce(lookup.promise);
+      model.value = 'tier::a'; provider.value = null; follow.onUserModelSelected();
+      await nextTick();
+      if (outcome === 'lookup first') { lookup.reject(new Error('offline')); await nextTick(); }
+      patch.reject(Object.assign(new Error('rejected'), { status: 400 }));
+      if (outcome === 'patch first') lookup.reject(new Error('offline'));
+      await vi.waitFor(() => expect(errors).toHaveBeenCalledWith('offline'));
+    } else {
+      window.confirm.mockReturnValue(false);
+      model.value = 'gpt'; provider.value = 'openai'; follow.onUserModelSelected();
+      await nextTick();
+      if (outcome === 'success') patch.resolve();
+      else patch.reject(Object.assign(new Error('rejected'), { status: 400 }));
+    }
+    await vi.waitFor(() => expect(persist.selectionPending.value).toBe(false));
+    const expected = outcome === 'success' ? 'opus' : explicit ? 'haiku' : 'sonnet';
+    expect(model.value).toBe(expected);
+    expect(provider.value).toBe('anthropic');
+    expect(follow.followUpSelection()).toEqual(explicit || outcome === 'success'
+      ? { model: expected, providerId: 'anthropic' } : { model: null, providerId: null });
+    expect(sessions.updateSessionModel).toHaveBeenCalledTimes(explicit ? 2 : 1);
+    scope.stop();
+  });
 
   it('preserves implicit follow-up intent after cancelling a selection', async () => {
     const model = ref(null); const provider = ref(null);
@@ -266,14 +344,36 @@ describe('selection persistence ordering', () => {
     const s = setup();
     s.sessions.updateSessionModel.mockReturnValueOnce(patch.promise);
     s.model.value = 'opus';
-    await nextTick();
+    await vi.waitFor(() => expect(s.sessions.updateSessionModel).toHaveBeenCalledOnce());
     s.model.value = 'gpt'; s.provider.value = 'openai';
     await nextTick();
     patch.reject(Object.assign(new Error('rejected'), { status: 400 }));
-    await nextTick(); await Promise.resolve();
+    await vi.waitFor(() => expect(s.sessions.updateSessionModel).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(s.selectionPending.value).toBe(false));
     expect(s.model.value).toBe('gpt');
     expect(s.provider.value).toBe('openai');
+    expect(s.sessions.updateSessionModel).toHaveBeenLastCalledWith('one', 'gpt', 'openai');
     s.scope.stop();
+  });
+
+  it.each(['session change', 'disposal'])('does not restore picker or intent after a pending write and %s', async (action) => {
+    const patch = deferred(); const model = ref('sonnet'); const provider = ref('anthropic');
+    const sessionId = ref('one'); const reverted = vi.fn();
+    const sessions = { currentSession: { id: 'one', agentType: 'claude-code' }, isDraftSession: () => false,
+      updateSessionModel: vi.fn().mockReturnValue(patch.promise) };
+    const scope = effectScope();
+    scope.run(() => useModelSelectionPersist({ getSessionId: () => sessionId.value, selectedModel: model,
+      selectedProviderId: provider, sessionsStore: sessions, providersStore: { providers: [] },
+      uiStore: { error: vi.fn() }, onRevert: reverted }));
+    model.value = 'opus';
+    await vi.waitFor(() => expect(sessions.updateSessionModel).toHaveBeenCalledOnce());
+    if (action === 'session change') sessionId.value = 'two';
+    else scope.stop();
+    patch.reject(Object.assign(new Error('rejected'), { status: 400 }));
+    await nextTick(); await Promise.resolve();
+    expect(model.value).toBe('opus');
+    expect(reverted).not.toHaveBeenCalled();
+    scope.stop();
   });
 
   it('rejects a failed selection refresh even when a concurrent refresh succeeds', async () => {
