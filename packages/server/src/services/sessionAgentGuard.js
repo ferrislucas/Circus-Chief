@@ -1,3 +1,5 @@
+import { resolvePreviousExecutedPair } from './sessionDispatchIdentity.js';
+export { resolvePreviousExecutedPair, buildLastExecutedUpdate } from './sessionDispatchIdentity.js';
 import { conversations, messages, sessions, workLogs, modelTiers } from '../database.js';
 import { resolveAgentTypeFromModel, resolveProviderFromModel, resolveDurableProviderId } from './sessionProvider.js';
 import { isTierRef, parseTierRef } from '@circuschief/shared';
@@ -263,7 +265,7 @@ export function checkCatalogFallbackDispatchKind(session, sessionId, requestedMo
  *   Resolved concrete pair about to be dispatched.
  * @returns {{ error: string, message: string }|null} Block payload, or null.
  */
-export function checkContinuationDispatchKind(session, sessionId, requestedModel, candidate, { interactive = false } = {}) {
+export function checkContinuationDispatchKind(session, sessionId, requestedModel, candidate) {
   const block = checkExplicitTierDispatchKind(session, sessionId, requestedModel, candidate)
     ?? checkCatalogFallbackDispatchKind(session, sessionId, requestedModel, candidate);
   if (block?.error !== 'CROSS_KIND_MODEL_SWITCH') return block;
@@ -277,7 +279,7 @@ export function checkContinuationDispatchKind(session, sessionId, requestedModel
   // An interactive user selection (PATCH already lifted; a follow-up that
   // carries the new model or tier) may bind any in-scope kind. Callers that
   // omit `interactive` keep the non-interactive rejection.
-  if (isExplicitInScopeSelection(session, requestedModel, candidate, interactive)) return null;
+  if (isExplicitInScopeSelection(session, requestedModel, candidate, candidate?.interactive)) return null;
   return block;
 }
 
@@ -436,33 +438,6 @@ export function createCrossKindDispatchError(driftError) {
 }
 
 /**
- * Read the previous EXECUTED concrete (providerId, modelId) pair for resume
- * and context decisions. Prefers the durable last-executed identity (written
- * at every dispatch), which survives a provider-only PATCH that rewrites the
- * current binding; falls back to the tier snapshot, then to a concrete
- * binding. Returns null when no previous identity exists at all.
- *
- * @param {Object} session - Current session row.
- * @returns {{ model: string|null, providerId: string|null }|null}
- */
-export function resolvePreviousExecutedPair(session) {
-  if (session.lastExecutedModel || session.lastExecutedProviderId) {
-    return {
-      model: session.lastExecutedModel ?? null,
-      providerId: session.lastExecutedProviderId ?? null,
-    };
-  }
-  if (isTierRef(session.model)) {
-    if (session.resolvedModel) {
-      return { model: session.resolvedModel, providerId: session.resolvedProviderId ?? null };
-    }
-    return null;
-  }
-  if (!session.model) return null;
-  return { model: session.model, providerId: session.providerId ?? null };
-}
-
-/**
  * Decide whether continuing with a newly validated concrete candidate starts
  * a different provider thread than the previous execution: either half of the
  * (providerId, modelId) pair changed. A changed pair must not reuse the old
@@ -494,26 +469,6 @@ export function hasDispatchPairChanged(session, sessionId, candidate) {
   }
   if (!candidate.model) return false;
   return prev.model !== candidate.model || (prev.providerId ?? null) !== (candidate.providerId ?? null);
-}
-
-/**
- * Build the durable last-executed identity update for a dispatch about to
- * run, or `{}` when the stored identity already matches (so pure echo turns
- * perform no extra write). Never clears stored evidence: a null candidate
- * model writes nothing.
- *
- * @param {Object} session - Current session row.
- * @param {string|null} model - Dispatched concrete model.
- * @param {string|null} providerId - Dispatched concrete provider.
- * @returns {Object}
- */
-export function buildLastExecutedUpdate(session, model, providerId) {
-  if (!model) return {};
-  if ((session.lastExecutedModel ?? null) !== model
-    || (session.lastExecutedProviderId ?? null) !== (providerId ?? null)) {
-    return { lastExecutedModel: model, lastExecutedProviderId: providerId ?? null };
-  }
-  return {};
 }
 
 export function checkCrossKindSwitch(session, requestedModel, requestedProviderId = null) {

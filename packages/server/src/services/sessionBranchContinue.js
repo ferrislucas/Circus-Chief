@@ -103,7 +103,7 @@ function buildModelAndProvider(session, sessionId, model, {
   // (explicit selections and catalog-fallback live resolutions alike).
   // Throws before any persistence, agent construction, or dispatch.
   const dispatchDrift = checkContinuationDispatchKind(
-    session, sessionId, model, { effectiveModel, providerIdHint }, { interactive },
+    session, sessionId, model, { effectiveModel, providerIdHint, interactive },
   );
   if (dispatchDrift) {
     throw createCrossKindDispatchError(dispatchDrift);

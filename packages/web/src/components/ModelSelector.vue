@@ -81,6 +81,7 @@
 import { ref, computed, watch, toRef, onMounted } from 'vue';
 import { useProvidersStore } from '../stores/providers.js';
 import { useTiersStore, isTierRef } from '../stores/tiers.js';
+import { optionKey, parseOptionKey } from './modelSelectorOptions.js';
 import {
   resolveDefaultModelId,
   tierDisplayName,
@@ -679,19 +680,6 @@ function providerKindForId(providerId) {
   if (!providerId) return null;
   const provider = providersStore.providers.find((entry) => entry.id === providerId);
   return provider?.kind || 'anthropic';
-}
-
-function optionKey(providerId, modelId) {
-  return `${providerId}::${modelId}`;
-}
-
-function parseOptionKey(value) {
-  const separatorIndex = value.indexOf('::');
-  if (separatorIndex === -1) return null;
-  return {
-    providerId: value.slice(0, separatorIndex),
-    modelId: value.slice(separatorIndex + 2),
-  };
 }
 
 function findVisibleOption(modelId, providerId = null) {

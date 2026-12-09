@@ -79,7 +79,7 @@ export function buildContinueModelAndEnv(session, sessionId, model, {
   // changes (review issue 1) share one contract. Throws before any
   // persistence or dispatch.
   const dispatchDrift = checkContinuationDispatchKind(
-    session, sessionId, model, { effectiveModel, providerIdHint }, { interactive },
+    session, sessionId, model, { effectiveModel, providerIdHint, interactive },
   );
   if (dispatchDrift) {
     throw createCrossKindDispatchError(dispatchDrift);
