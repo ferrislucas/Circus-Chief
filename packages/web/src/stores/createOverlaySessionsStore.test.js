@@ -42,6 +42,28 @@ describe('createOverlaySessionsStore', () => {
     vi.clearAllMocks();
   });
 
+  it('reconciles the authoritative model response including tier state', async () => {
+    const overlay = createOverlaySessionsStore();
+    overlay.currentSession = { id: 'sess-1', status: 'running', agentType: 'claude-code' };
+    const response = { id: 'sess-1', model: 'tier::a', providerId: null, agentType: 'codex',
+      pendingModel: null, pendingProviderId: null, tierSnapshot: { id: 'a' } };
+    api.updateSession.mockResolvedValueOnce(response);
+    expect(await overlay.updateSessionModel('sess-1', 'tier::a', null)).toEqual(response);
+    expect(overlay.currentSession).toMatchObject(response);
+  });
+
+  it('does not reconcile a response into a session navigated to while pending', async () => {
+    const overlay = createOverlaySessionsStore();
+    overlay.currentSession = { id: 'sess-1', agentType: 'claude-code' };
+    let resolve;
+    api.updateSession.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+    const write = overlay.updateSessionModel('sess-1', 'gpt', 'openai');
+    overlay.currentSession = { id: 'sess-2', agentType: 'gemini' };
+    resolve({ id: 'sess-1', agentType: 'codex' });
+    await write;
+    expect(overlay.currentSession).toEqual({ id: 'sess-2', agentType: 'gemini' });
+  });
+
   it('factory creates unique stores', () => {
     const store1 = createOverlaySessionsStore();
     const store2 = createOverlaySessionsStore();

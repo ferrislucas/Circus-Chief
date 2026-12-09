@@ -151,13 +151,7 @@ const delegatedSessionActions = {
   async updateSessionModel(sessionId, model, providerId = undefined) {
     const result = await useSessionsStore().updateSessionModel(sessionId, model, providerId);
     if (this.currentSession?.id === sessionId) {
-      const updateData = { model };
-      if (providerId !== undefined) updateData.providerId = providerId;
-      if (this.currentSession.status === 'waiting') {
-        updateData.pendingModel = model;
-        if (providerId !== undefined) updateData.pendingProviderId = providerId;
-      }
-      this.currentSession = { ...this.currentSession, ...updateData };
+      this.currentSession = { ...this.currentSession, ...result };
     }
     return result;
   },

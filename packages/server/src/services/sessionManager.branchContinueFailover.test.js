@@ -422,7 +422,7 @@ describe('branch-continue failover edges (checked tier)', () => {
     }
   });
 
-  it('unliftable successor (gemini): treated as no successor, reschedule path kept', async () => {
+  it('fails over to a Gemini successor after a quota error', async () => {
     const googleProvider = modelProviders.create({ name: 'Branch Edge Google', kind: 'google' });
     modelProviders.addModel(googleProvider.id, { modelId: 'branch-gemini', displayName: 'Branch Gemini' });
     const { session, conversationId } = createSession(
@@ -433,18 +433,26 @@ describe('branch-continue failover edges (checked tier)', () => {
       { modelId: 'branch-a', providerId: providerA.id }
     );
     mockQuery.mockImplementationOnce(quotaFailureScript());
+    const createAgent = agentGateway.createAgent.bind(agentGateway);
+    const geminiExecute = vi.fn(successScript());
+    const spy = vi.spyOn(agentGateway, 'createAgent').mockImplementation((kind, ...args) =>
+      kind === 'gemini'
+        ? { execute: geminiExecute, supportsResume: () => false, needsConversationContext: () => true }
+        : createAgent(kind, ...args));
 
     try {
       const result = await continueSessionWithExistingMessage(session.id, conversationId, tempDir, {});
 
-      // The gemini member never dispatches (no cross-kind lift): one attempt,
-      // then the existing reschedule path with no failover event.
       expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(mockQuery.mock.calls[0][0].options?.model).toBe('branch-a');
-      expect(mockRescheduleSession).toHaveBeenCalledTimes(1);
-      expect(failoverEvents()).toHaveLength(0);
-      expect(result).toMatchObject({ outcome: 'rescheduled' });
+      expect(geminiExecute).toHaveBeenCalledTimes(1);
+      expect(geminiExecute.mock.calls[0][0].options.model).toBe('branch-gemini');
+      expect(mockRescheduleSession).not.toHaveBeenCalled();
+      expect(failoverEvents()).toHaveLength(1);
+      expect(failoverEvents()[0][2]).toMatchObject({ fromModel: 'branch-a', toModel: 'branch-gemini' });
+      expect(sessions.getById(session.id)).toMatchObject({ agentType: 'gemini', resolvedModel: 'branch-gemini', resolvedProviderId: googleProvider.id });
+      expect(result).toMatchObject({ started: true });
     } finally {
+      spy.mockRestore();
       clearUnhealthy(googleProvider.id, 'branch-gemini');
     }
   });
