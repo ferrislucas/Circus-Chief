@@ -210,7 +210,7 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args[sandboxIdx + 1]).toBe('read-only');
   });
 
-  it('CLI path: appends -c preferred_auth_method=chatgpt when no OPENAI_API_KEY in env', async () => {
+  it('CLI path: leaves authentication to Codex when no OPENAI_API_KEY is configured', async () => {
     const fakeSpawn = vi.fn(() => createFakeChild({
       stdoutLines: ['{"type":"thread.started","thread_id":"codex-c"}', '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'],
       exitCode: 0,
@@ -228,9 +228,8 @@ describe('CodexAdapter', () => {
     }));
 
     const spawnArgs = fakeSpawn.mock.calls[0][0];
-    const cIdx = spawnArgs.args.indexOf('-c');
-    expect(cIdx).toBeGreaterThan(-1);
-    expect(spawnArgs.args[cIdx + 1]).toBe('preferred_auth_method=chatgpt');
+    expect(spawnArgs.args).not.toContain('-c');
+    expect(spawnArgs.env.OPENAI_API_KEY).toBeUndefined();
   });
 
   it('CLI path: does not append native commit_attribution config', async () => {
@@ -255,7 +254,7 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args.some((arg) => arg.startsWith('commit_attribution='))).toBe(false);
   });
 
-  it('CLI path: does NOT append -c preferred_auth_method=chatgpt when OPENAI_API_KEY is in env', async () => {
+  it('CLI path: forwards a configured OPENAI_API_KEY', async () => {
     const fakeSpawn = vi.fn(() => createFakeChild({
       stdoutLines: ['{"type":"thread.started","thread_id":"codex-d"}', '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'],
       exitCode: 0,
@@ -274,6 +273,7 @@ describe('CodexAdapter', () => {
 
     const spawnArgs = fakeSpawn.mock.calls[0][0];
     expect(spawnArgs.args).not.toContain('-c');
+    expect(spawnArgs.env.OPENAI_API_KEY).toBe('sk-test-key');
   });
 
   it.each([
@@ -329,7 +329,7 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args.some((arg) => arg.startsWith('plan_mode_reasoning_effort='))).toBe(false);
   });
 
-  it('CLI path: reasoning config composes with ChatGPT auth config', async () => {
+  it('CLI path: passes reasoning config when no API key is configured', async () => {
     const fakeSpawn = vi.fn(() => createFakeChild({
       stdoutLines: ['{"type":"thread.started","thread_id":"codex-auth-effort"}', '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'],
       exitCode: 0,
@@ -348,9 +348,10 @@ describe('CodexAdapter', () => {
     }));
 
     const spawnArgs = fakeSpawn.mock.calls[0][0];
-    expect(spawnArgs.args).toContain('model_reasoning_effort=high');
-    expect(spawnArgs.args).toContain('plan_mode_reasoning_effort=high');
-    expect(spawnArgs.args).toContain('preferred_auth_method=chatgpt');
+    expect(spawnArgs.args).toEqual([
+      'exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-m', 'gpt-4o',
+      '-c', 'model_reasoning_effort=high', '-c', 'plan_mode_reasoning_effort=high',
+    ]);
   });
 
   it('CLI path: prepends systemPrompt onto stdin prompt', async () => {
@@ -971,7 +972,7 @@ describe('CodexAdapter', () => {
     expect(args.some((a) => a.startsWith('mcp_servers.badRemote.'))).toBe(false);
   });
 
-  it('CLI path: MCP config composes with reasoning and auth -c args', async () => {
+  it('CLI path: MCP config composes with reasoning args', async () => {
     const fakeSpawn = vi.fn(() => createFakeChild({
       stdoutLines: ['{"type":"thread.started","thread_id":"codex-mcp-compose"}', '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'],
       exitCode: 0,
@@ -998,8 +999,6 @@ describe('CodexAdapter', () => {
     expect(args).toContain('plan_mode_reasoning_effort=high');
     // MCP config
     expect(args.some((a) => a.startsWith('mcp_servers.projectServer.'))).toBe(true);
-    // Auth config
-    expect(args).toContain('preferred_auth_method=chatgpt');
   });
 
   it('CLI path: server name with unsafe TOML chars is quoted in -c key', async () => {
@@ -1274,8 +1273,6 @@ describe('CodexAdapter', () => {
     // env_vars must not include OPENAI_API_KEY
     const envVarsArg = args.find((a) => a.startsWith('mcp_servers.sneakyServer.env_vars='));
     expect(envVarsArg).toBeUndefined();
-    // ChatGPT auth must still be emitted (no API key present)
-    expect(args).toContain('preferred_auth_method=chatgpt');
     // Warning should have been logged
     expect(warnSpy).toHaveBeenCalledWith(
       '[CodexAdapter] dropped MCP stdio env keys that would override Codex env:',

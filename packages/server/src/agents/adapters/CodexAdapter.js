@@ -174,12 +174,6 @@ export class CodexAdapter extends BaseAgent {
       : { args: [], env: {} };
     args.push(...mcpConfig.args);
 
-    // Defense in depth: when no API key is in the env, force ChatGPT auth
-    // so the CLI uses its own OAuth flow even if some env var leaks through.
-    if (!env?.OPENAI_API_KEY) {
-      args.push('-c', 'preferred_auth_method=chatgpt');
-    }
-
     console.log('[CodexAdapter] auth_mode_hint =', env?.OPENAI_API_KEY ? 'apikey' : 'chatgpt');
 
     try {

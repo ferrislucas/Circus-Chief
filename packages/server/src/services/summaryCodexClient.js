@@ -14,7 +14,7 @@ const MAX_STDOUT_BYTES = 64 * 1024;
 const MAX_FAILOVER_REASON_CHARS = 500;
 const AUTH_FAILURE_PATTERNS = ['not logged in', 'codex login', 'authentication', 'authenticate', 'unauthorized'];
 const SCRUBBED_ENV_KEYS = new Set([
-  'OPENAI_API_KEY', 'OPENAI_API_BASE', 'OPENAI_BASE_URL', 'OPENAI_ORGANIZATION', 'OPENAI_ORG_ID',
+  'CODEX_API_KEY', 'OPENAI_API_KEY', 'OPENAI_API_BASE', 'OPENAI_BASE_URL', 'OPENAI_ORGANIZATION', 'OPENAI_ORG_ID',
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'PROVIDER_TOKEN',
 ]);
 
@@ -37,14 +37,13 @@ export function buildCodexSummaryArgs({ model, schemaPath, outputPath }) {
     'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules',
     '--skip-git-repo-check', '--sandbox', 'read-only', '-m', model,
     '--output-schema', schemaPath, '--output-last-message', outputPath,
-    '-c', 'preferred_auth_method=chatgpt',
   ];
 }
 
 export function buildCodexSummaryEnv(parentEnv = process.env) {
   const env = { ...parentEnv };
-  // The CLI's persisted ChatGPT auth remains available through CODEX_HOME. API
-  // credentials must not change this isolated invocation into an API call.
+  // Preserve the CLI's saved login through CODEX_HOME while stripping API
+  // credentials inherited from the parent process.
   for (const key of Object.keys(env)) {
     if (SCRUBBED_ENV_KEYS.has(key) || /^OPENAI_.*(?:API_KEY|AUTH_TOKEN|TOKEN)$/i.test(key)) delete env[key];
   }
