@@ -154,7 +154,7 @@ Each agent type is registered in `packages/server/src/agents/AgentGateway.js` an
 
 ### Codex Agent Details
 
-The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) runs the Codex CLI, maps JSONL events into the shared agent event shape, and applies session sandbox settings (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`). It passes configured reasoning effort and commit attribution to Codex. When no `OPENAI_API_KEY` is present in the session environment, it forces `preferred_auth_method=chatgpt` so the CLI uses its own ChatGPT login. Install and authenticate the CLI before starting a Codex session.
+The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) runs the Codex CLI, maps JSONL events into the shared agent event shape, and applies session sandbox settings (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`). It passes configured reasoning effort and commit attribution to Codex. When no `OPENAI_API_KEY` is present in the session environment, Codex can use its saved login. Install and authenticate the CLI before starting a Codex session.
 
 **MCP server forwarding:** Codex forwards only approved project `.mcp.json` MCP servers. User-level `~/.claude.json` MCP servers and local Claude project-entry MCP servers (from the project key in `~/.claude.json`) are not forwarded to Codex.
 

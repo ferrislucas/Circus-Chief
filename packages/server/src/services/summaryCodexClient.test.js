@@ -61,14 +61,16 @@ describe('summaryCodexClient', () => {
     expect(args).toEqual(expect.arrayContaining([
       'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules',
       '--sandbox', 'read-only', '-m', 'gpt-5.4-mini', '--output-schema', '/tmp/schema',
-      '--output-last-message', '/tmp/output', '-c', 'preferred_auth_method=chatgpt',
+      '--output-last-message', '/tmp/output',
     ]));
+    expect(args).not.toContain('-c');
     expect(args).not.toContain('resume');
   });
 
   it('removes API and provider credentials while preserving Codex auth context', () => {
-    const env = buildCodexSummaryEnv({ PATH: '/bin', CODEX_HOME: '/codex', OPENAI_API_KEY: 'secret', OPENAI_BASE_URL: 'x', PROVIDER_TOKEN: 'secret', GITHUB_TOKEN: 'keep-me' });
+    const env = buildCodexSummaryEnv({ PATH: '/bin', CODEX_HOME: '/codex', CODEX_API_KEY: 'secret', OPENAI_API_KEY: 'secret', OPENAI_BASE_URL: 'x', PROVIDER_TOKEN: 'secret', GITHUB_TOKEN: 'keep-me' });
     expect(env).toMatchObject({ PATH: '/bin', CODEX_HOME: '/codex', GITHUB_TOKEN: 'keep-me' });
+    expect(env).not.toHaveProperty('CODEX_API_KEY');
     expect(env).not.toHaveProperty('OPENAI_API_KEY');
     expect(env).not.toHaveProperty('OPENAI_BASE_URL');
     expect(env).not.toHaveProperty('PROVIDER_TOKEN');
