@@ -67,15 +67,14 @@ function buildClaudeCodeQueryParams({
 /**
  * Build query parameters for the Codex adapter.
  *
- * Codex in v1 is a simple Chat-Completions-shaped executor. It does not need
- * or accept Claude-specific options such as permissionMode, settingSources,
- * includePartialMessages, spawnClaudeCodeProcess, or resume.
+ * Codex does not need Claude-specific options such as permissionMode,
+ * settingSources, includePartialMessages, or spawnClaudeCodeProcess.
  *
  * @returns {Object}
  */
 function buildCodexQueryParams({
   prompt, workingDirectory, controller, session, sessionId, systemPrompt, model, sessionEnv,
-  claudeMcpConfigHomeDirectory,
+  claudeMcpConfigHomeDirectory, resumeSessionId = null,
 }) {
   const isVCR = isVcrModeActive();
   const effectiveModel = isVCR ? 'gpt-4o-mini' : model;
@@ -97,6 +96,7 @@ function buildCodexQueryParams({
       effortLevel: session?.effortLevel ?? null,
       systemPrompt: buildSystemPromptConfig(sessionId, session.projectId, systemPrompt, session.mode),
       sandboxMode: getSandboxModeForSession(session?.mode),
+      ...(resumeSessionId ? { resume: resumeSessionId } : {}),
       ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
     },
   };

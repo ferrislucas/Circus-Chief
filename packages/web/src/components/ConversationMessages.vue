@@ -5,6 +5,14 @@
   >
     <!-- Hide messages for draft and scheduled sessions (only show in input field) -->
     <template v-if="!isDraft && !isScheduledDraft">
+      <!-- FR-28: persistent replay thread notice (stays for the fork's life). -->
+      <div
+        v-if="showReplayNotice"
+        class="replay-context-notice"
+        data-testid="replay-context-notice"
+      >
+        {{ REPLAY_FORK_NOTICE }}
+      </div>
       <template
         v-for="entry in timeline"
         :key="entry.key"
@@ -13,6 +21,11 @@
           v-if="entry.kind === 'message'"
           :message="entry.message"
           :work-logs="getWorkLogsForMessage(entry.message.id)"
+          :can-fork="!isSessionBusy && forkableIds.has(entry.message.id)"
+          :forked-conversations="forksByMessageId.get(entry.message.id) || []"
+          :disable-switch="isSessionBusy"
+          @fork="emit('fork', $event)"
+          @switch-fork="emit('switch-fork', $event)"
         />
         <div
           v-else
@@ -83,6 +96,7 @@ import { api } from '../composables/useApi.js';
 import { useInjectedSessionsStore } from '../composables/useOverlayStore.js';
 import { useMessageScroll } from '../composables/useMessageScroll.js';
 import { useWebSocket } from '../composables/useWebSocket.js';
+import { getForkableMessageIds, groupForksByMessageId, REPLAY_FORK_NOTICE } from '../utils/conversationForkHelpers.js';
 import MessageItem from './MessageItem.vue';
 import StreamingMessage from './StreamingMessage.vue';
 import TokenCostPanel from './TokenCostPanel.vue';
@@ -95,11 +109,22 @@ const props = defineProps({
   scrollContainerRef: { type: Object, default: null },
 });
 
+const emit = defineEmits(['fork', 'switch-fork']);
+
 const sessionsStore = useInjectedSessionsStore();
 
 // Derived data from store
 const messages = computed(() => sessionsStore.messages);
 const partialText = computed(() => sessionsStore.partialText);
+
+// ── Conversation fork wiring (FR-1, FR-16, FR-21, FR-28) ────────────────────
+const activeConversation = computed(() =>
+  (sessionsStore.conversations ?? []).find((c) => c.id === sessionsStore.activeConversationId) ?? null);
+const isSessionBusy = computed(() => props.sessionStatus === 'running' || props.sessionStatus === 'starting');
+const forkableIds = computed(() => getForkableMessageIds(messages.value));
+const forksByMessageId = computed(() => groupForksByMessageId(sessionsStore.conversations));
+const showReplayNotice = computed(() =>
+  !props.isDraft && !props.isScheduledDraft && activeConversation.value?.forkMode === 'replay');
 
 // ── Inline tier-failover markers (FRD G4) ─────────────────────────────────────
 // Persisted `tierFailover` agent-call entries are interleaved chronologically
@@ -203,6 +228,17 @@ defineExpose({ scrollToBottom, scrollToSendButton, scrollToClaudesTurn });
   overflow-x: hidden;
   overflow-y: auto;
   scroll-behavior: smooth;
+}
+
+/* FR-28: persistent replay thread notice above the timeline. */
+.replay-context-notice {
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.1);
+  color: rgb(251 191 36);
+  font-size: 0.8125rem;
 }
 
 /* Inline tier-failover timeline marker (FRD G4): a system entry interleaved

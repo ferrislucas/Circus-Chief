@@ -12,34 +12,47 @@ import {
   switchConversation,
   deleteConversation,
   deleteConversationRaw,
-  branchConversation,
   getConversationMessages,
   getAPIURL,
   openSessionOverlay,
 } from './helpers';
 
 /**
- * E2E Tests for Conversation Management (Section 4)
+ * E2E Tests for Conversation Management (FR-10–FR-15, FR-21, FR-23)
  *
- * Covers:
- * - Multiple conversations per session
- * - Active conversation tracking and switching
- * - Conversation branching
- * - Conversation tree visualization
- * - Per-conversation token tracking
- * - Per-conversation summaries
- * - Conversation deletion
+ * The conversation UI is a horizontal tab strip (ConversationTabs): the bar
+ * only renders with two or more conversations, tabs switch conversations,
+ * rename/delete live in a per-tab ⋯ menu, and `+` always sits at the end of
+ * the strip. All controls disable while the session is running/starting.
  *
  * Note on session types:
  * - startImmediately: false -> draft session, no messages created, prompt stored as pendingPrompt
  * - startImmediately: true (default) -> session starts, creates user message, gets mock response
- *
- * Tests that need messages in conversations use the default (startImmediately: true) and wait
- * for the session to reach 'waiting' status. Tests that only need API operations without
- * messages use startImmediately: false for speed.
  */
 
 const API_URL = getAPIURL();
+
+/**
+ * Create a prompt-free fork via the API (FR-2). The prompt field is omitted
+ * entirely — sending `prompt: null` is rejected by the branch route.
+ * Returns the raw response for status assertions.
+ */
+async function forkViaApiRaw(sessionId: string, conversationId: string, messageId: string) {
+  return fetch(`${API_URL}/api/sessions/${sessionId}/conversations/${conversationId}/branch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messageId }),
+  });
+}
+
+async function forkViaApi(sessionId: string, conversationId: string, messageId: string) {
+  const response = await forkViaApiRaw(sessionId, conversationId, messageId);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ error: 'Unknown error' }));
+    throw new Error(error.error || `Failed to fork conversation: ${response.status}`);
+  }
+  return response.json();
+}
 
 /**
  * Wait for a session to be idle (not running/starting).
@@ -114,27 +127,19 @@ test.describe('Multiple Conversations', () => {
   });
 
   test('can create a second conversation via API', async () => {
-    const newConv = await seedConversation(session.id, 'Second Conversation');
-    expect(newConv.name).toBe('Second Conversation');
-    expect(newConv.isActive).toBe(true);
-
+    await seedConversation(session.id, 'Second Conv');
     const convs = await getConversations(session.id);
     expect(convs).toHaveLength(2);
-
-    // New conversation should be active, old one should not
-    const activeConvs = convs.filter((c: any) => c.isActive);
-    expect(activeConvs).toHaveLength(1);
-    expect(activeConvs[0].name).toBe('Second Conversation');
+    // The newly created conversation becomes active
+    expect(convs.find((c: any) => c.name === 'Second Conv').isActive).toBe(true);
   });
 
-  test('new conversation button hidden in overlay', async ({ page }) => {
+  test('no tab bar with a single conversation (zero-clutter default)', async ({ page }) => {
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // The "New Conversation" button should be hidden in the overlay
-    // (the overlay uses hideNewConversation prop to avoid cluttering the UI)
-    const newBtn = page.locator('.btn-new');
-    await expect(newBtn).not.toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('conversation-tabs')).toHaveCount(0, { timeout: 10000 });
+    await expect(page.getByTestId('conversation-tab-new-btn')).toHaveCount(0);
   });
 
   test('cannot create conversation while session is running', async () => {
@@ -148,18 +153,18 @@ test.describe('Multiple Conversations', () => {
   });
 });
 
-test.describe('Active Conversation Tracking and Switching', () => {
+test.describe('Conversation Tabs', () => {
   test.describe.configure({ timeout: 60000 });
 
   let project: any;
   let session: any;
 
   test.beforeEach(async () => {
-    project = await seedProject('Conv Switch Test', '/tmp/test');
-    // Use session with messages so UI shows message list (not draft mode)
+    project = await seedProject('Conv Tabs Test', '/tmp/test');
+    // Use session with messages so the UI shows a message list (not draft mode)
     session = await seedSessionWithMessages(project.id, {
       prompt: 'Test conversation switching',
-      name: 'Switch Test Session',
+      name: 'Tabs Test Session',
     });
   });
 
@@ -167,120 +172,251 @@ test.describe('Active Conversation Tracking and Switching', () => {
     await cleanupCreatedResources();
   });
 
-  test('conversation selector hidden when only one conversation', async ({ page }) => {
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Dropdown container should NOT be visible with only 1 conversation
-    const dropdownContainer = page.locator('.dropdown-container');
-    await expect(dropdownContainer).not.toBeVisible({ timeout: 5000 });
-
-    // The "New Conversation" button is intentionally hidden in the overlay
-    const newBtn = page.locator('.btn-new');
-    await expect(newBtn).not.toBeVisible({ timeout: 10000 });
-  });
-
-  test('conversation selector appears when multiple conversations exist', async ({ page }) => {
-    // Create a second conversation
+  test('tab bar appears with multiple conversations and labels fallbacks (FR-10, FR-11)', async ({ page }) => {
     await seedConversation(session.id, 'Second Conv');
 
+    // Clear the seeded names so the fallback label contract is exercised:
+    // the unnamed original reads "Main", the unnamed fork reads ordinal.
+    const convs = await getConversations(session.id);
+    for (const conv of convs) {
+      await fetch(`${API_URL}/api/sessions/${session.id}/conversations/${conv.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: null }),
+      });
+    }
+
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // Dropdown trigger should now be visible
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
+    const tablist = page.getByTestId('conversation-tabs');
+    await expect(tablist).toBeVisible({ timeout: 10000 });
+    await expect(tablist).toHaveAttribute('role', 'tablist');
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2);
+    // Unnamed original conversation reads "Main"; the unnamed second reads ordinal.
+    await expect(tabs.first()).toContainText('Main');
+    await expect(tabs.nth(1)).toContainText('2nd conversation');
   });
 
-  test('dropdown shows all conversations on click', async ({ page }) => {
-    // Create a second conversation
-    await seedConversation(session.id, 'Second Conv');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Click the dropdown trigger
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify dropdown menu appears with conversation options
-    const dropdownMenu = page.locator('.dropdown-menu');
-    await expect(dropdownMenu).toBeVisible();
-
-    const options = dropdownMenu.locator('[data-testid="conversation-option"]');
-    await expect(options).toHaveCount(2, { timeout: 5000 });
-  });
-
-  test('switching conversation loads different messages', async ({ page }) => {
-    // Create second conversation (becomes active, has no messages)
+  test('clicking a tab switches conversations and renders the right message list (FR-14)', async ({ page }) => {
     await seedConversation(session.id, 'Second Conv');
 
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
     // Second conv is active and empty - no user messages should be visible
-    const userMessages = page.locator('[data-testid="message-user"]');
-    await expect(userMessages).toHaveCount(0, { timeout: 5000 });
+    await expect(page.getByTestId('message-user')).toHaveCount(0, { timeout: 5000 });
 
-    // Open dropdown and click the first conversation (which has messages)
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
+    // Click the Main tab (which has messages)
+    const mainTab = page.getByTestId('conversation-tab').first();
+    await expect(mainTab).toBeVisible({ timeout: 10000 });
+    await mainTab.click();
 
-    // Click the first (non-active) conversation option
-    const inactiveOption = page.locator('.tree-item-row:not(.active)');
-    await expect(inactiveOption.first()).toBeVisible({ timeout: 5000 });
-    await inactiveOption.first().click();
-    await page.waitForTimeout(1000);
-
-    // Now the original conversation's message should be visible
     await expect(
-      page.locator('[data-testid="message-user"] .message-content').getByText('Test conversation switching', { exact: true })
+      page.getByTestId('message-user').getByText('Test conversation switching', { exact: true })
     ).toBeVisible({ timeout: 10000 });
+    await expect(mainTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('active conversation highlighted in dropdown', async ({ page }) => {
+  test('active tab is highlighted (aria-selected)', async ({ page }) => {
     await seedConversation(session.id, 'Second Conv');
 
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify one option has the active class
-    const activeOptions = page.locator('.tree-item-row.active');
-    await expect(activeOptions).toHaveCount(1);
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+    // Exactly one tab carries aria-selected (the tab itself, not a descendant).
+    await expect(page.locator('[data-testid="conversation-tab"][aria-selected="true"]')).toHaveCount(1);
   });
 
-  test('conversation selector hidden while session is running', async ({ page }) => {
+  test('tabs disable while the session is running (FR-21, AC-8)', async ({ page }) => {
     await seedConversation(session.id, 'Second Conv');
     await updateSessionStatus(session.id, 'running');
 
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // The entire conversation panel should be hidden when running
-    const conversationPanel = page.locator('.conversation-panel');
-    await expect(conversationPanel).not.toBeVisible({ timeout: 5000 });
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+    for (let i = 0; i < 2; i++) {
+      await expect(tabs.nth(i)).toBeDisabled();
+    }
+    await expect(page.getByTestId('conversation-tab-new-btn')).toBeDisabled();
+
+    // Clicks must not switch conversations.
+    await tabs.nth(1).click({ force: true });
+    await expect(page.locator('[data-testid="conversation-tab"][aria-selected="true"]')).toHaveCount(1);
   });
 });
 
-test.describe('Conversation Branching', () => {
+test.describe('Conversation Creation via +', () => {
   test.describe.configure({ timeout: 60000 });
 
   let project: any;
   let session: any;
 
   test.beforeEach(async () => {
-    project = await seedProject('Conv Branch Test', '/tmp/test');
-    // Use session with messages for branching (need user messages to branch from)
+    project = await seedProject('Conv Create Test', '/tmp/test');
+    session = await seedSessionWithMessages(project.id, {
+      prompt: 'Test conversation creation',
+      name: 'Create Test Session',
+    });
+  });
+
+  test.afterEach(async () => {
+    await cleanupCreatedResources();
+  });
+
+  test('+ creates a new empty conversation and tab (FR-13, AC-4)', async ({ page }) => {
+    await seedConversation(session.id, 'Second Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+
+    const newBtn = page.getByTestId('conversation-tab-new-btn');
+    await expect(newBtn).toBeVisible();
+    await newBtn.click();
+
+    await expect(tabs).toHaveCount(3, { timeout: 10000 });
+    // The new tab is active and the conversation is empty.
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('message-user')).toHaveCount(0, { timeout: 10000 });
+
+    const convs = await getConversations(session.id);
+    expect(convs).toHaveLength(3);
+  });
+
+  test('+ renders even when the overlay hides standalone creation buttons (FR-13)', async ({ page }) => {
+    await seedConversation(session.id, 'Second Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    // ConversationTab passes hide-new-conversation; the tab bar's + must
+    // still render (FR-13: the button is the only creation affordance here).
+    await expect(page.getByTestId('conversation-tab-new-btn')).toBeVisible({ timeout: 10000 });
+  });
+});
+
+test.describe('Conversation Rename and Delete via Tab Menu', () => {
+  test.describe.configure({ timeout: 60000 });
+
+  let project: any;
+  let session: any;
+
+  test.beforeEach(async () => {
+    project = await seedProject('Conv Edit Test', '/tmp/test');
+    session = await seedSessionWithMessages(project.id, {
+      prompt: 'Test conversation rename/delete',
+      name: 'Edit Test Session',
+    });
+  });
+
+  test.afterEach(async () => {
+    await cleanupCreatedResources();
+  });
+
+  async function openTabMenu(page: any, tabIndex: number) {
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+    await tabs.nth(tabIndex).getByTestId('conversation-tab-menu-btn').click();
+    const menu = page.getByRole('menuitem');
+    await expect(menu).toHaveCount(2);
+    return menu;
+  }
+
+  test('rename persists and relabels the tab (FR-12, AC-7)', async ({ page }) => {
+    await seedConversation(session.id, 'Second Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    const menuItems = await openTabMenu(page, 1);
+    await menuItems.filter({ hasText: 'Rename' }).click();
+
+    const input = page.getByTestId('conversation-tab-rename-input');
+    await expect(input).toBeVisible();
+    await input.fill('Renamed Conversation');
+    await input.press('Enter');
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs.nth(1)).toContainText('Renamed Conversation', { timeout: 10000 });
+
+    const convs = await getConversations(session.id);
+    expect(convs.find((c: any) => c.id !== convs[0].id)).toBeTruthy();
+    const renamed = convs.find((c: any) => c.name === 'Renamed Conversation');
+    expect(renamed).toBeTruthy();
+  });
+
+  test('delete removes the tab and promotes the remaining conversation (FR-12, FR-23, AC-7)', async ({ page }) => {
+    await seedConversation(session.id, 'Deletable Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+
+    const menuItems = await openTabMenu(page, 1);
+    page.once('dialog', (dialog) => dialog.accept());
+    await menuItems.filter({ hasText: 'Delete' }).click();
+
+    // The tab disappears and the bar collapses (single conversation).
+    await expect(page.getByTestId('conversation-tabs')).toHaveCount(0, { timeout: 10000 });
+
+    const convs = await getConversations(session.id);
+    expect(convs).toHaveLength(1);
+    expect(convs[0].isActive).toBe(true);
+  });
+
+  test('delete is cancelled when confirmation is dismissed', async ({ page }) => {
+    await seedConversation(session.id, 'Keep Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    const menuItems = await openTabMenu(page, 1);
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await menuItems.filter({ hasText: 'Delete' }).click();
+
+    await expect(page.getByTestId('conversation-tab')).toHaveCount(2, { timeout: 10000 });
+    expect(await getConversations(session.id)).toHaveLength(2);
+  });
+
+  test('cannot delete conversation while session is running', async () => {
+    const conv2 = await seedConversation(session.id, 'Cannot Delete');
+
+    const convs = await getConversations(session.id);
+    const inactiveConv = convs.find((c: any) => !c.isActive);
+
+    await updateSessionStatus(session.id, 'running');
+
+    const response = await deleteConversationRaw(
+      session.id,
+      inactiveConv?.id || conv2.id
+    );
+    expect(response.status).toBe(400);
+
+    const error = await response.json();
+    expect(error.error).toContain('running');
+  });
+});
+
+test.describe('Conversation Forking (API + tab glyphs)', () => {
+  test.describe.configure({ timeout: 60000 });
+
+  let project: any;
+  let session: any;
+
+  test.beforeEach(async () => {
+    project = await seedProject('Conv Fork Test', '/tmp/test');
+    // Use session with messages for branching (need turn-final messages to branch from)
     session = await seedSessionWithMessages(project.id, {
       prompt: 'Test branch from here',
       name: 'Branch Test Session',
@@ -291,93 +427,61 @@ test.describe('Conversation Branching', () => {
     await cleanupCreatedResources();
   });
 
-  test('creating a branch via API produces new conversation', async () => {
-    // Get the initial conversation and its messages
+  test('creating a prompt-free branch via API records fork metadata', async () => {
     const initialConvs = await getConversations(session.id);
     const conv1 = initialConvs[0];
 
     const messages = await getConversationMessages(session.id, conv1.id);
     expect(messages.length).toBeGreaterThan(0);
 
-    const userMessage = messages.find((m: any) => m.role === 'user');
-    expect(userMessage).toBeTruthy();
+    const finalAssistant = [...messages].reverse().find((m: any) => m.role === 'assistant');
+    expect(finalAssistant).toBeTruthy();
 
-    // Branch from the user message
-    const branchConv = await branchConversation(
-      session.id,
-      conv1.id,
-      userMessage.id,
-      'New branch prompt'
-    );
+    const branchConv = await forkViaApi(session.id, conv1.id, finalAssistant.id);
 
     expect(branchConv).toBeTruthy();
     expect(branchConv.parentConversationId).toBe(conv1.id);
-    expect(branchConv.branchFromMessageId).toBe(userMessage.id);
+    expect(branchConv.branchFromMessageId).toBe(finalAssistant.id);
+    // forkMode is immutable and recorded: native when the SDK transcript is
+    // available, replay when forking degrades to the conversation transcript.
+    expect(['native', 'replay']).toContain(branchConv.forkMode);
+    if (branchConv.forkMode === 'replay') {
+      expect(branchConv.forkModeReason).toBeTruthy();
+    }
 
-    // Verify conversations count increased
     const convs = await getConversations(session.id);
     expect(convs.length).toBeGreaterThanOrEqual(2);
   });
 
-  test('branched conversation contains the branch prompt', async () => {
-    // Get the initial conversation and its messages
-    const initialConvs = await getConversations(session.id);
-    const conv1 = initialConvs[0];
-
-    const messages = await getConversationMessages(session.id, conv1.id);
-    const userMessage = messages.find((m: any) => m.role === 'user');
-    expect(userMessage).toBeTruthy();
-
-    // Branch from the user message
-    const branchConv = await branchConversation(
-      session.id,
-      conv1.id,
-      userMessage.id,
-      'New branch prompt'
-    );
-
-    // Wait a moment for branch to complete
-    await new Promise((r) => setTimeout(r, 1000));
-
-    // Get messages for the branched conversation
-    const branchMessages = await getConversationMessages(session.id, branchConv.id);
-
-    // Branch should have messages including the new prompt
-    const branchUserMessages = branchMessages.filter((m: any) => m.role === 'user');
-    expect(branchUserMessages.length).toBeGreaterThan(0);
-
-    // At least one message should contain the branch prompt
-    const hasBranchPrompt = branchUserMessages.some(
-      (m: any) => m.content === 'New branch prompt'
-    );
-    expect(hasBranchPrompt).toBe(true);
-  });
-
-  test('branched conversation shows branch indicator in tree', async ({ page }) => {
-    // Create a branch via API
+  test('forked conversation shows branch and replay glyphs on its tab (FR-11, FR-28, FR-30, AC-17, AC-18)', async ({ page }) => {
     const initialConvs = await getConversations(session.id);
     const conv1 = initialConvs[0];
     const messages = await getConversationMessages(session.id, conv1.id);
-    const userMessage = messages.find((m: any) => m.role === 'user');
+    const finalAssistant = [...messages].reverse().find((m: any) => m.role === 'assistant');
 
-    await branchConversation(session.id, conv1.id, userMessage!.id, 'Branch prompt');
-
-    // Branching auto-starts session; wait and force back to waiting
-    await new Promise((r) => setTimeout(r, 3000));
+    const branchConv = await forkViaApi(session.id, conv1.id, finalAssistant!.id);
     await updateSessionStatus(session.id, 'waiting');
+
+    // View the ROOT conversation so the fork is a second tab.
+    await switchConversation(session.id, conv1.id);
 
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify branch indicator is present
-    const branchIndicator = page.locator('.branch-indicator');
-    await expect(branchIndicator.first()).toBeVisible({ timeout: 5000 });
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+    const forkTab = tabs.nth(1);
+    // Every fork carries the branch glyph.
+    await expect(forkTab.getByTestId('conversation-tab-branch-icon')).toBeVisible();
+    // A degraded (replay) fork additionally carries the amber replay glyph
+    // whose tooltip explains the degradation, including the recorded reason.
+    if (branchConv.forkMode === 'replay') {
+      const replayGlyph = forkTab.getByTestId('conversation-tab-replay-icon');
+      await expect(replayGlyph).toBeVisible();
+      const tooltip = await replayGlyph.getAttribute('title');
+      expect(tooltip).toContain("Continues from a conversation transcript — the agent doesn't have the original tool history.");
+      expect(tooltip).toContain(branchConv.forkModeReason);
+    }
   });
 
   test('cannot branch while session is running', async ({ page }) => {
@@ -386,173 +490,15 @@ test.describe('Conversation Branching', () => {
     await navigateAndWait(page, `/sessions/${session.id}/summary`);
     await openSessionOverlay(page);
 
-    // The conversation panel is hidden when running
-    const conversationPanel = page.locator('.conversation-panel');
-    await expect(conversationPanel).not.toBeVisible({ timeout: 5000 });
-  });
-});
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(0, { timeout: 10000 });
 
-test.describe('Conversation Tree Visualization', () => {
-  test.describe.configure({ timeout: 60000 });
-
-  let project: any;
-  let session: any;
-
-  test.beforeEach(async () => {
-    project = await seedProject('Conv Tree Test', '/tmp/test');
-    // Use session with messages for tree visualization (branching needs messages)
-    session = await seedSessionWithMessages(project.id, {
-      prompt: 'Test tree visualization',
-      name: 'Tree Test Session',
-    });
-  });
-
-  test.afterEach(async () => {
-    await cleanupCreatedResources();
-  });
-
-  test('root conversations shown at top level', async ({ page }) => {
-    // Create a second root conversation
-    await seedConversation(session.id, 'Second Root');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify 2 top-level conversation options
-    const options = page.locator('[data-testid="conversation-option"]');
-    await expect(options).toHaveCount(2, { timeout: 5000 });
-
-    // Root conversations should NOT have is-branch class
-    const topLevelItems = page.locator('.tree-item:not(.is-branch)');
-    expect(await topLevelItems.count()).toBe(2);
-  });
-
-  test('branched conversations show indentation', async ({ page }) => {
-    // Create a branch
     const initialConvs = await getConversations(session.id);
     const conv1 = initialConvs[0];
     const messages = await getConversationMessages(session.id, conv1.id);
-    const userMessage = messages.find((m: any) => m.role === 'user');
-
-    await branchConversation(session.id, conv1.id, userMessage!.id, 'Branch prompt');
-
-    // Wait and set back to waiting
-    await new Promise((r) => setTimeout(r, 3000));
-    await updateSessionStatus(session.id, 'waiting');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify branch item exists (is-branch class indicates it's a child conversation)
-    const branchItem = page.locator('.tree-item.is-branch');
-    await expect(branchItem.first()).toBeVisible({ timeout: 5000 });
-
-    // Branch items should have a tree-indent span for indentation
-    const treeIndent = branchItem.first().locator('.tree-indent');
-    await expect(treeIndent).toBeAttached();
-  });
-
-  test('parent with children shows expand toggle', async ({ page }) => {
-    // Create a branch (makes initial conv a parent)
-    const initialConvs = await getConversations(session.id);
-    const conv1 = initialConvs[0];
-    const messages = await getConversationMessages(session.id, conv1.id);
-    const userMessage = messages.find((m: any) => m.role === 'user');
-
-    await branchConversation(session.id, conv1.id, userMessage!.id, 'Branch prompt');
-
-    await new Promise((r) => setTimeout(r, 3000));
-    await updateSessionStatus(session.id, 'waiting');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Parent conversation should have expand toggle
-    const expandToggle = page.locator('.expand-toggle');
-    await expect(expandToggle.first()).toBeVisible({ timeout: 5000 });
-  });
-
-  test('children badge shows child count', async ({ page }) => {
-    // Create two branches from the initial conversation
-    const initialConvs = await getConversations(session.id);
-    const conv1 = initialConvs[0];
-    const messages = await getConversationMessages(session.id, conv1.id);
-    const userMessage = messages.find((m: any) => m.role === 'user');
-
-    await branchConversation(session.id, conv1.id, userMessage!.id, 'Branch 1');
-    await new Promise((r) => setTimeout(r, 3000));
-    await updateSessionStatus(session.id, 'waiting');
-
-    await branchConversation(session.id, conv1.id, userMessage!.id, 'Branch 2');
-    await new Promise((r) => setTimeout(r, 3000));
-    await updateSessionStatus(session.id, 'waiting');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify children badge shows count of 2
-    const childrenBadge = page.locator('.children-badge');
-    await expect(childrenBadge.first()).toBeVisible({ timeout: 5000 });
-    await expect(childrenBadge.first()).toContainText('2');
-  });
-
-  test('conversation name displayed in tree', async ({ page }) => {
-    await seedConversation(session.id, 'My Custom Name');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify the custom name is shown
-    const convName = page.locator('.conv-name').filter({ hasText: 'My Custom Name' });
-    await expect(convName).toBeVisible({ timeout: 5000 });
-  });
-
-  test('message count shown in tree metadata', async ({ page }) => {
-    await seedConversation(session.id, 'Second Conv');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify message count is shown in metadata
-    const convMeta = page.locator('.conv-meta');
-    await expect(convMeta.first()).toBeVisible({ timeout: 5000 });
-    await expect(convMeta.first()).toContainText('msgs');
+    const finalAssistant = [...messages].reverse().find((m: any) => m.role === 'assistant');
+    const response = await forkViaApiRaw(session.id, conv1.id, finalAssistant?.id);
+    expect(response.status).toBe(400);
   });
 });
 
@@ -607,24 +553,6 @@ test.describe('Per-Conversation Token Tracking', () => {
       expect(typeof conv.outputTokens).toBe('number');
     }
   });
-
-  test('token display visible in conversation selector', async ({ page }) => {
-    // Create a second conversation so the dropdown appears
-    await seedConversation(session.id, 'Second Conv');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Verify conv-meta is present (contains message count and optionally tokens)
-    const convMeta = page.locator('.conv-meta');
-    await expect(convMeta.first()).toBeVisible({ timeout: 5000 });
-  });
 });
 
 test.describe('Per-Conversation Summaries', () => {
@@ -660,7 +588,7 @@ test.describe('Per-Conversation Summaries', () => {
 
 });
 
-test.describe('Conversation Deletion', () => {
+test.describe('Conversation Deletion (API)', () => {
   test.describe.configure({ timeout: 60000 });
 
   let project: any;
@@ -711,65 +639,5 @@ test.describe('Conversation Deletion', () => {
     const convsAfter = await getConversations(session.id);
     expect(convsAfter).toHaveLength(1);
     expect(convsAfter[0].isActive).toBe(true);
-  });
-
-  test('delete button visible on non-active conversations in dropdown', async ({ page }) => {
-    await seedConversation(session.id, 'Deletable Conv');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // Find the non-active conversation option and hover
-    const inactiveOption = page.locator('.tree-item-row:not(.active)');
-    await expect(inactiveOption.first()).toBeVisible({ timeout: 5000 });
-    await inactiveOption.first().hover();
-
-    // Delete button should exist (opacity:0 default, 1 on hover)
-    const deleteBtn = inactiveOption.first().locator('.delete-btn');
-    await expect(deleteBtn).toBeAttached();
-  });
-
-  test('delete button not visible on active conversation', async ({ page }) => {
-    await seedConversation(session.id, 'Keep Active');
-
-    await navigateAndWait(page, `/sessions/${session.id}/summary`);
-    await openSessionOverlay(page);
-
-    // Open dropdown
-    const selectorBtn = page.locator('[data-testid="conversation-selector"]');
-    await expect(selectorBtn).toBeVisible({ timeout: 10000 });
-    await selectorBtn.click();
-    await page.waitForTimeout(500);
-
-    // The active conversation should NOT have a delete button
-    const activeOption = page.locator('.tree-item-row.active');
-    await expect(activeOption).toBeVisible({ timeout: 5000 });
-    const deleteBtn = activeOption.locator('.delete-btn');
-    await expect(deleteBtn).not.toBeAttached();
-  });
-
-  test('cannot delete conversation while session is running', async () => {
-    const conv2 = await seedConversation(session.id, 'Cannot Delete');
-
-    // Get conversations before setting to running
-    const convs = await getConversations(session.id);
-    const inactiveConv = convs.find((c: any) => !c.isActive);
-
-    await updateSessionStatus(session.id, 'running');
-
-    const response = await deleteConversationRaw(
-      session.id,
-      inactiveConv?.id || conv2.id
-    );
-    expect(response.status).toBe(400);
-
-    const error = await response.json();
-    expect(error.error).toContain('running');
   });
 });

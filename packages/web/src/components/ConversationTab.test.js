@@ -1347,7 +1347,7 @@ describe.skip('ConversationTab - Model Selector Initialization', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -1788,7 +1788,7 @@ describe.skip('ConversationTab - Query Parameter Handling', () => {
       global: {
         stubs: {
           ConversationSelector: { template: '<div class="conversation-selector-stub"></div>' },
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -1977,7 +1977,7 @@ describe('ConversationTab - New messages button', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -2373,7 +2373,7 @@ describe('ConversationTab - Model Initialization with null activeConversation', 
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -2598,7 +2598,7 @@ describe('ConversationTab - Quick Response Insertion', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -2774,7 +2774,7 @@ describe('ConversationTab - Scroll container behavior', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -3363,7 +3363,7 @@ describe('ConversationTab - Model selector persistence on stop', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },
@@ -4285,7 +4285,7 @@ describe('ConversationTab - Input clearing on submit', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           ConversationMessages: { template: '<div class="conversation-messages-stub"></div>', methods: { scrollToBottom: vi.fn() } },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           RunningState: { template: '<div class="running-state-stub"></div>' },
@@ -4470,7 +4470,7 @@ describe('ConversationTab connection status', () => {
       props: { sessionId: 'sess-123' },
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conv-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conv-tabs-stub"></div>' },
           ConversationMessages: { template: '<div class="conv-msgs-stub"></div>', methods: { scrollToBottom: vi.fn() } },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           RunningState: { template: '<div class="running-state-stub"></div>' },
@@ -4715,7 +4715,7 @@ describe('ConversationTab - cross-kind switch confirmation (FRD §4)', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },

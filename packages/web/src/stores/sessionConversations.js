@@ -1,12 +1,20 @@
 import { defineStore } from 'pinia';
 import { api } from '../composables/useApi.js';
 
+// Exactly one conversation may be active per session.
+function markActive(conversations, activeId) {
+  return conversations.map((c) => ({ ...c, isActive: c.id === activeId }));
+}
+
 export const useSessionConversationsStore = defineStore('sessionConversations', {
   state: () => ({
     conversations: [],
     activeConversationId: null,
     messages: [],
     workLogs: {},
+    historyGeneration: 0,
+    historySessionId: null,
+    error: null,
   }),
 
   getters: {
@@ -40,6 +48,26 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
   },
 
   actions: {
+    async activateHistory(sessionId, conversationId) {
+      const generation = ++this.historyGeneration;
+      this.historySessionId = sessionId;
+      this.activeConversationId = conversationId;
+      this.messages = [];
+      this.workLogs = {};
+      if (!sessionId || !conversationId) return;
+      try {
+        const [messages, workLogs] = await Promise.all([
+          api.getConversationMessages(sessionId, conversationId),
+          api.getSessionWorkLogs(sessionId),
+        ]);
+        if (this.historyGeneration !== generation || this.historySessionId !== sessionId || this.activeConversationId !== conversationId) return;
+        this.messages = messages;
+        this.workLogs = workLogs;
+        this.error = null;
+      } catch (err) {
+        if (this.historyGeneration === generation) this.error = err.message;
+      }
+    },
     /**
      * Fetch all conversations for a session
      * @param {string} sessionId - Session ID
@@ -65,10 +93,7 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
     async createConversation(sessionId, name = null) {
       const conversation = await api.createConversation(sessionId, name);
       this.conversations.push(conversation);
-      this.conversations = this.conversations.map((c) => ({
-        ...c,
-        isActive: c.id === conversation.id,
-      }));
+      this.conversations = markActive(this.conversations, conversation.id);
       this.activeConversationId = conversation.id;
       this.messages = [];
       return conversation;
@@ -96,10 +121,7 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
       await api.updateConversation(sessionId, conversationId, { isActive: true });
 
       // Update local state
-      this.conversations = this.conversations.map((c) => ({
-        ...c,
-        isActive: c.id === conversationId,
-      }));
+      this.conversations = markActive(this.conversations, conversationId);
       this.activeConversationId = conversationId;
 
       // Fetch messages for new conversation
@@ -161,10 +183,11 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
      * @returns {Promise<Object>} The created branch conversation
      */
     async branchConversation(sessionId, conversationId, options = {}) {
-      const { messageId = null, name = null, prompt = null, clearStreamingState = null } = options || {};
+      const { messageId = null, name, prompt, clearStreamingState = null } = options || {};
       const branchConversation = await api.branchConversation(sessionId, conversationId, {
         messageId,
-        prompt,
+        ...(name !== undefined && name !== null ? { name } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
       });
 
       // Optimistically update store
@@ -173,10 +196,7 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
         this.conversations.push(branchConversation);
       }
 
-      this.conversations = this.conversations.map((c) => ({
-        ...c,
-        isActive: c.id === branchConversation.id,
-      }));
+      this.conversations = markActive(this.conversations, branchConversation.id);
       this.activeConversationId = branchConversation.id;
 
       // Clear stale data immediately
@@ -224,11 +244,8 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
       }
 
       if (conversation.isActive) {
-        this.conversations = this.conversations.map((c) => ({
-          ...c,
-          isActive: c.id === conversation.id,
-        }));
-        this.activeConversationId = conversation.id;
+        this.conversations = markActive(this.conversations, conversation.id);
+        if (this.activeConversationId !== conversation.id) void this.activateHistory(currentSessionId || conversation.sessionId, conversation.id);
       }
     },
 
@@ -249,11 +266,8 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
       }
 
       if (conversation.isActive) {
-        this.conversations = this.conversations.map((c) => ({
-          ...c,
-          isActive: c.id === conversation.id,
-        }));
-        this.activeConversationId = conversation.id;
+        this.conversations = markActive(this.conversations, conversation.id);
+        if (this.activeConversationId !== conversation.id) void this.activateHistory(currentSessionId || conversation.sessionId, conversation.id);
       }
     },
 
@@ -279,9 +293,9 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
           ...c,
           isActive: c.id === newActiveConversation.id,
         }));
-        this.activeConversationId = newActiveConversation.id;
+        if (this.activeConversationId !== newActiveConversation.id) void this.activateHistory(currentSessionId || sessionId, newActiveConversation.id);
       } else if (this.activeConversationId === conversationId) {
-        this.activeConversationId = this.conversations[0]?.id || null;
+        void this.activateHistory(currentSessionId || sessionId, this.conversations[0]?.id || null);
       }
     },
 
@@ -289,6 +303,8 @@ export const useSessionConversationsStore = defineStore('sessionConversations', 
      * Clear conversation state (when leaving session)
      */
     clearConversations() {
+      this.historyGeneration++;
+      this.historySessionId = null;
       this.conversations = [];
       this.activeConversationId = null;
     },

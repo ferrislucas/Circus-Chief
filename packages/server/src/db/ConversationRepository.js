@@ -324,17 +324,21 @@ export class ConversationRepository extends BaseRepository {
   }
 
   /**
-   * Create a branch from an existing conversation at a specific message
-   * Copies all messages BEFORE the specified message to a new conversation,
-   * then adds the initialPrompt as a replacement for that message
+   * Create a branch from an existing conversation at a specific message.
+   * Copies all messages BEFORE the specified message to a new conversation
+   * (prompt branches replace the branch point with initialPrompt; prompt-free
+   * forks copy through the branch point inclusively).
    * @param {string} conversationId - The source conversation ID
-   * @param {string} messageId - The message ID to branch from (messages before this are copied, this message is replaced)
-   * @param {string} [name] - Optional name for the new conversation (if not provided, auto-generated from prompt)
-   * @param {string} initialPrompt - Required: the new prompt that replaces the branch point message
+   * @param {string} messageId - The message ID to branch from
+   * @param {Object} [options]
+   * @param {string|null} [options.name] - Optional name (auto-generated when omitted)
+   * @param {string} [options.initialPrompt] - Prompt that replaces the branch point
+   *   message; omit entirely for a prompt-free fork
+   * @param {Object|null} [options.nativeResult] - prepareNativeFork outcome
    * @returns {Object} The created branch conversation
    */
-  branch(conversationId, messageId, name = null, initialPrompt = null) {
-    return executeBranch(this, conversationId, messageId, { name, initialPrompt });
+  branch(conversationId, messageId, { name = null, initialPrompt = undefined, nativeResult = null } = {}) {
+    return this.db.transaction(() => executeBranch(this, conversationId, messageId, { name, initialPrompt, nativeResult })).immediate();
   }
 
   /**

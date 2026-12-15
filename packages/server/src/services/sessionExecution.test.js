@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { fileURLToPath } from 'url';
 
 // Mock the SDK to prevent real API calls — capture queryParams for assertions
 // vi.hoisted ensures the variable is available when vi.mock factory runs (hoisted to top)
@@ -178,6 +177,15 @@ describe('buildQueryParams', () => {
     });
 
     expect(result.options.providerId).toBe('configured-openai-provider');
+  });
+
+  it('passes the active conversation handle to Codex query options', () => {
+    const result = buildQueryParams({
+      ...baseArgs(), agentType: 'codex', model: 'gpt-5.5',
+      resumeSessionId: 'thread-123',
+    });
+
+    expect(result.options.resume).toBe('thread-123');
   });
 
   it('builds Muse query options with model, effort, approval mode, and resume', () => {
@@ -702,14 +710,14 @@ describe('buildQueryParams agent-aware', () => {
     expect(buildQueryParams(args).options.sandboxMode).toBe('danger-full-access');
   });
 
-  it('codex: ignores resumeSessionId (no resume option)', () => {
+  it('codex: forwards resumeSessionId to options.resume (native thread resume, FR-24)', () => {
     const args = {
       ...baseArgs(),
       agentType: 'codex',
       resumeSessionId: 'some-prior-session',
     };
     const result = buildQueryParams(args);
-    expect(result.options.resume).toBeUndefined();
+    expect(result.options.resume).toBe('some-prior-session');
   });
 
   it('codex: VCR mode forces gpt-4o-mini', () => {
@@ -884,42 +892,35 @@ describe('createAgentForSession config forwarding', () => {
   });
 });
 
-// ── createAgentForSession E2E OpenAI allowance fixture scoping ─────────────
+// ── createAgentForSession Codex wiring (FR-34 / AC-21) ─────────────────────
 
-describe('createAgentForSession E2E OpenAI allowance fixture scoping', () => {
-  const FIXTURE_PATH = fileURLToPath(new URL('../../tests/fixtures/openai/allowance-headers.json', import.meta.url));
-  let savedEnv;
+describe('createAgentForSession codex wiring', () => {
+  let savedVcr;
 
   beforeEach(() => {
-    savedEnv = {
-      VCR_MODE: process.env.VCR_MODE,
-      FIXTURE: process.env.E2E_OPENAI_ALLOWANCE_FIXTURE,
-    };
+    savedVcr = process.env.VCR_MODE;
     process.env.VCR_MODE = 'replay';
-    process.env.E2E_OPENAI_ALLOWANCE_FIXTURE = FIXTURE_PATH;
   });
 
   afterEach(() => {
-    if (savedEnv.VCR_MODE !== undefined) process.env.VCR_MODE = savedEnv.VCR_MODE;
+    if (savedVcr !== undefined) process.env.VCR_MODE = savedVcr;
     else delete process.env.VCR_MODE;
-    if (savedEnv.FIXTURE !== undefined) process.env.E2E_OPENAI_ALLOWANCE_FIXTURE = savedEnv.FIXTURE;
-    else delete process.env.E2E_OPENAI_ALLOWANCE_FIXTURE;
+    delete process.env.USE_CODEX_DIRECT_API;
+    delete process.env.E2E_OPENAI_ALLOWANCE_FIXTURE;
   });
 
-  it('reroutes built-in default OpenAI codex sessions to the fixture client and skips VCR for them', () => {
+  it('always injects spawnCodexProcess and allowanceObserver for built-in OpenAI sessions', () => {
     const spy = vi.spyOn(agentGateway, 'createAgent');
     const agent = createAgentForSession('codex', {}, { providerId: 'openai-default' });
     expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
-      spawnCodexProcess: null,
-      openaiClientFactory: expect.any(Function),
+      spawnCodexProcess: expect.any(Function),
       allowanceObserver: expect.any(Function),
     }));
     spy.mockRestore();
-    // No VCR wrapper: the fixture exists to execute the production adapter.
-    expect(agent.agent.mode).toBeUndefined();
+    expect(agent.agent.mode).toBe('replay');
   });
 
-  it('keeps custom-provider codex sessions on the spawner and VCR replay', () => {
+  it('never injects openaiClientFactory for custom-provider codex sessions', () => {
     const spy = vi.spyOn(agentGateway, 'createAgent');
     const agent = createAgentForSession('codex', {}, { providerId: 'custom-e2e-provider' });
     expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
@@ -931,7 +932,22 @@ describe('createAgentForSession E2E OpenAI allowance fixture scoping', () => {
     expect(agent.agent.mode).toBe('replay');
   });
 
-  it('keeps claude-code sessions on VCR replay even with the fixture env exported', () => {
+  it('treats the retired USE_CODEX_DIRECT_API switch as inert', () => {
+    process.env.USE_CODEX_DIRECT_API = '1';
+    const spy = vi.spyOn(agentGateway, 'createAgent');
+    const agent = createAgentForSession('codex', {}, { providerId: 'openai-default' });
+    // Same CLI spawner + observer wiring, same VCR replay wrapping — the
+    // removed direct-API path cannot come back through the env var.
+    expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
+      spawnCodexProcess: expect.any(Function),
+      allowanceObserver: expect.any(Function),
+    }));
+    expect(spy.mock.calls[0][1].openaiClientFactory).toBeUndefined();
+    spy.mockRestore();
+    expect(agent.agent.mode).toBe('replay');
+  });
+
+  it('keeps claude-code sessions on VCR replay', () => {
     const agent = createAgentForSession('claude-code');
     expect(agent.agent.mode).toBe('replay');
   });

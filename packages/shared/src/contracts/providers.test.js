@@ -98,7 +98,7 @@ describe('Provider Contracts', () => {
 
     it('accepts every allowance enum and nullable measurement field', () => {
       for (const status of ['available', 'warning', 'critical', 'exhausted', 'unknown', 'stale']) {
-        for (const source of ['provider', 'observed-header', 'configured']) {
+        for (const source of ['provider', 'configured']) {
           for (const unit of ['tokens', 'requests', 'credits', 'other']) {
             expect(ProviderAllowanceSnapshot.safeParse({
               ...snapshot, status, source,
@@ -107,6 +107,10 @@ describe('Provider Contracts', () => {
           }
         }
       }
+    });
+
+    it('rejects the retired response-header source', () => {
+      expect(ProviderAllowanceSnapshot.safeParse({ ...snapshot, source: 'observed-header' }).success).toBe(false);
     });
 
     it('strictly rejects invalid or secret-shaped values at every allowance level', () => {

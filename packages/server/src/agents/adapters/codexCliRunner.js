@@ -5,8 +5,8 @@ import { composeCliPrompt } from './cliUtils.js';
 const DEFAULT_STARTUP_TIMEOUT_MS = 30000;
 const KILL_ESCALATION_MS = 2000;
 
-export async function *executeCodexCli(child, queryParams, options, markCliUnavailable) {
-  const state = new CliState(options.model, markCliUnavailable);
+export async function *executeCodexCli(child, queryParams, options) {
+  const state = new CliState(options.model, options.resume, options.abortController);
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
@@ -40,7 +40,10 @@ function resolveStartupTimeoutMs(options) {
 }
 
 class CliState {
-  constructor(model, markCliUnavailable) {
+  constructor(model, resume, abortController) {
+    this.resume = resume;
+    this.abortController = abortController;
+    this.receivedJsonEvent = false;
     this.pending = [];
     this.error = null;
     this.ended = false;
@@ -51,7 +54,6 @@ class CliState {
     this.killTimer = null;
     this.onAbort = null;
     this.stderrBuffer = '';
-    this.markCliUnavailable = markCliUnavailable;
     this.startupTimer = null;
     this.receivedFirstEvent = false;
   }
@@ -126,6 +128,7 @@ function handleCliStdoutLine(line, state) {
   } catch {
     return;
   }
+  state.assign({ receivedJsonEvent: true });
   try {
     const mapped = state.mapper.map(parsed);
     if (mapped.length > 0) state.pushEvents(mapped);
@@ -145,7 +148,6 @@ function attachStderrReader(child, state) {
 function attachProcessLifecycleHandlers(child, state) {
   child.on('error', (error) => {
     if (error?.code === 'ENOENT') {
-      state.markCliUnavailable?.();
       state.failWith(makeCliNotFoundError());
       return;
     }
@@ -156,7 +158,7 @@ function attachProcessLifecycleHandlers(child, state) {
 }
 
 function makeCliNotFoundError() {
-  const error = new Error('Codex CLI not found');
+  const error = new Error('Codex CLI not found. Install it (`npm i -g @openai/codex@latest`), run `codex login`, and make sure `codex` is on PATH.');
   error.code = 'CODEX_CLI_NOT_FOUND';
   return error;
 }
@@ -164,21 +166,65 @@ function makeCliNotFoundError() {
 function handleChildExit(code, state) {
   state.markEnded();
   if (code !== 0 && !state.error) {
-    state.failWith(makeCliExitError(code, state.stderrBuffer));
+    state.failWith(makeExitErrorFor(code, state));
   } else if (!state.error) {
     finalizeMappedEvents(state);
   }
   state.tickWaiter();
 }
 
-function makeCliExitError(code, stderrBuffer) {
+function makeExitErrorFor(code, state) {
+  const { resume, stderrBuffer } = state;
+  if (resume && !state.abortController?.signal?.aborted && !state.receivedJsonEvent) {
+    if (isUnsupportedResumeSubcommand(stderrBuffer)) return makeUnsupportedResumeError(stderrBuffer);
+    if (isResumeMissStderr(stderrBuffer)) return makeResumeMissError(stderrBuffer);
+  }
+  return makeCliExitError(code, stderrBuffer, resume);
+}
+
+const RESUME_MISS_PATTERN = /no rollout found for thread id|thread\/resume failed|thread not found/i;
+const UNSUPPORTED_RESUME_PATTERN = /unrecognized subcommand ['"]?resume|unexpected argument ['"]?resume/i;
+
+function isResumeMissStderr(stderr) {
+  return RESUME_MISS_PATTERN.test(stderr);
+}
+
+function isUnsupportedResumeSubcommand(stderr) {
+  return UNSUPPORTED_RESUME_PATTERN.test(stderr);
+}
+
+function makeResumeMissError(stderrBuffer) {
+  const error = new Error(stderrBuffer.trim() || 'Codex thread could not be restored (no rollout found)');
+  error.code = 'CODEX_RESUME_NOT_FOUND';
+  return error;
+}
+
+function makeUnsupportedResumeError(stderrBuffer) {
+  const stderrSuffix = stderrBuffer.trim() ? `\n\n${stderrBuffer.trim()}` : '';
+  const error = new Error(
+    'The installed Codex CLI does not support `codex exec resume` (requires >= 0.124.0). '
+    + `Upgrade with \`npm i -g @openai/codex@latest\`, run \`codex login\`, and try again.${stderrSuffix}`,
+  );
+  error.code = 'CODEX_CLI_EXIT';
+  return error;
+}
+
+function makeCliExitError(code, stderrBuffer, resumeThreadId) {
   const stderrTrimmed = stderrBuffer.trim();
-  const error = stderrTrimmed.length > 0
-    ? new Error(stderrTrimmed)
-    : new Error(`Codex CLI exited with code ${code}`);
+  const message = stderrTrimmed.length > 0
+    ? annotateResumeThread(stderrTrimmed, resumeThreadId)
+    : `Codex CLI exited with code ${code}${resumeThreadId ? ` (thread ${resumeThreadId})` : ''}`;
+  const error = new Error(message);
   error.code = 'CODEX_CLI_EXIT';
   error.exitCode = code;
   return error;
+}
+
+// A permanent resume failure that misses the miss patterns must still be
+// diagnosable, so the attempted thread id travels with the error message.
+function annotateResumeThread(message, resumeThreadId) {
+  if (!resumeThreadId || message.includes(resumeThreadId)) return message;
+  return `${message} (thread ${resumeThreadId})`;
 }
 
 function finalizeMappedEvents(state) {

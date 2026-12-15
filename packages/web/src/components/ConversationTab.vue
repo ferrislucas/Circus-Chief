@@ -6,8 +6,8 @@
     <!-- Stale content badge -->
     <StaleBadge :is-stale="isStale" />
 
-    <!-- Unified Conversation Panel - selector + token display -->
-    <ConversationPanel
+    <!-- Conversation tab bar (FR-10–FR-15): tabs, rename/delete, `+` -->
+    <ConversationTabs
       v-if="!isScheduledForFuture"
       :session-id="sessionId"
       :hide-new-conversation="hideNewConversation"
@@ -20,6 +20,8 @@
       :is-scheduled-draft="isScheduledDraft"
       :session-status="sessionsStore.currentSession?.status"
       :scroll-container-ref="scrollContainerRef"
+      @fork="handleForkMessage"
+      @switch-fork="handleSwitchFork"
     />
 
     <!-- Todo drawer - only shows when todos exist -->
@@ -136,8 +138,9 @@ import { useScheduleStartNow } from '../composables/useScheduleStartNow.js';
 import { useConnectionStatus } from '../composables/useConnectionStatus.js';
 import { appendTemplatePromptValue, buildTemplateSettingsFields, resolveTemplateProviderId } from '../utils/templateApply.js';
 import TodoDrawer from './TodoDrawer.vue';
-import ConversationPanel from './ConversationPanel.vue';
+import ConversationTabs from './ConversationTabs.vue';
 import ConversationMessages from './ConversationMessages.vue';
+import { NATIVE_FORK_TOAST, REPLAY_FORK_TOAST } from '../utils/conversationForkHelpers.js';
 import InputForm from './InputForm.vue';
 import RunningState from './RunningState.vue';
 import ScheduleSessionModal from './ScheduleSessionModal.vue';
@@ -697,6 +700,38 @@ async function handleAutoSendToggle(enabled) {
 async function handleTemplateChange(templateId) {
   try {
     await sessionsStore.updateNextTemplate(props.sessionId, templateId);
+  } catch (err) {
+    uiStore.error(err.message);
+  }
+}
+
+// ── Conversation fork actions (FR-2, FR-4, FR-6, AC-1, AC-3, AC-6) ──────────
+const isSessionBusy = computed(() => ['running', 'starting'].includes(sessionsStore.currentSession?.status));
+
+/**
+ * FR-2/FR-4: fork from a turn-final message — prompt-free (no modal, no agent
+ * dispatch). FR-6: the fork opens with an empty composer (draft cancelled,
+ * input and attachments cleared). FR-30: the creation toast reflects the
+ * fork's mode (native copy vs transcript replay).
+ */
+async function handleForkMessage(messageId) {
+  const activeConversationId = sessionsStore.activeConversationId;
+  if (!activeConversationId || isSessionBusy.value) return;
+  try {
+    const fork = await sessionsStore.branchConversation(props.sessionId, activeConversationId, { messageId });
+    cancelDraft();
+    input.value = '';
+    attachedFiles.value = [];
+    inputFormRef.value?.clearFiles?.();
+    uiStore.success(fork?.forkMode === 'replay' ? REPLAY_FORK_TOAST : NATIVE_FORK_TOAST);
+  } catch (err) {
+    uiStore.error(err.message);
+  }
+}
+
+async function handleSwitchFork(conversationId) {
+  try {
+    await sessionsStore.switchConversation(props.sessionId, conversationId);
   } catch (err) {
     uiStore.error(err.message);
   }

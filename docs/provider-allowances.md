@@ -16,14 +16,9 @@ validated against real payloads before it is merged.
 | Anthropic- or OpenAI-kind provider on a z.ai GLM Coding Plan host | API key | z.ai poll: provider quota endpoint, immediately then every five minutes | `zai-quota-poll` |
 | Meta / Muse | Meta login (`muse login`) | Muse usage probe: a short-lived `muse serve --no-session-log` micro-turn captures `usage/changed` (falling back to `usage/read`) | `provider` |
 | xAI / Grok Build | Host `grok login` (`cached_token`) | Grok billing read: `_x.ai/billing` on the session's ACP child after the turn | `provider` |
-| OpenAI-compatible provider | API key | OpenAI headers: documented `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, and `x-ratelimit-reset-*` response headers | `observed-header` |
 
-The OpenAI direct API adapter is a best-effort header observation path for
-OpenAI-compatible API-key providers, not a supported production allowance
-source. It retains no headers, request IDs, credentials, or response bodies;
-only a normalized allowance candidate is emitted. Missing, malformed, or
-unsupported headers leave the indicator `unknown` (or preserve the most recent
-valid observation).
+OpenAI-compatible API-key providers have no verified allowance source and
+their indicators remain `unknown` unless another supported source applies.
 
 The Codex app-server meter re-resolves the built-in provider's auth context
 on every (re)spawn and every account read, so rotating or disabling that

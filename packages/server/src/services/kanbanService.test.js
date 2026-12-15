@@ -95,7 +95,6 @@ describe('kanbanService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     kanbanRoutingMetrics.reset();
-    process.env.USE_CODEX_DIRECT_API = '1';
     resolveProviderMetadataFromModel.mockReturnValue({
       kind: 'openai', authToken: 'test-key', commitAttributionOverride: null,
       supportsIdempotentDispatch: true,

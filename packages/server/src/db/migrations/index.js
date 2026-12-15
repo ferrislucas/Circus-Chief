@@ -400,4 +400,5 @@ export const allMigrations = validateMigrations([
 
   // --- Server-derived origin of user-created scheduled follow-ups ---
   s.get('sessions-add-pending_interactive'),
+  c.get('conversation-fork-runtime-metadata'),
 ]);

@@ -146,3 +146,73 @@ describe('codexCliRunner startup timeout', () => {
     await expect(resultPromise).resolves.toBeDefined();
   });
 });
+
+describe('Codex resume misses', () => {
+  const THREAD_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+  it.each([
+    'no rollout found for thread id 123e4567',
+    'thread/resume failed: connection closed unexpectedly',
+    `thread not found: ${THREAD_ID}`,
+  ])('classifies a pre-event resume miss from stderr alone: %s', async (stderr) => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0 }));
+    const assertion = expect(result).rejects.toMatchObject({ code: 'CODEX_RESUME_NOT_FOUND' });
+    child.stderr.push(stderr);
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit('exit', 1);
+    await assertion;
+  });
+
+  it('reports CODEX_CLI_EXIT with the attempted thread id for an unmapped resume exit failure', async () => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0 }));
+    const assertion = expect(result).rejects.toMatchObject({
+      code: 'CODEX_CLI_EXIT',
+      message: expect.stringContaining(THREAD_ID),
+    });
+    child.stderr.push('fatal: something else went wrong');
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit('exit', 1);
+    await assertion;
+  });
+
+  it.each([
+    "error: unrecognized subcommand 'resume'",
+    "error: unexpected argument 'resume' found",
+  ])('instructs a CLI upgrade when the CLI lacks exec resume: %s', async (stderr) => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0 }));
+    child.stderr.push(stderr);
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit('exit', 1);
+    const error = await result.catch(e => e);
+    expect(error.code).toBe('CODEX_CLI_EXIT');
+    expect(error.message).toContain('>= 0.124.0');
+    expect(error.message).toContain('npm i -g @openai/codex@latest');
+  });
+
+  it('keeps CODEX_CLI_EXIT when a JSON event already arrived before the non-zero exit', async () => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0 }));
+    const assertion = expect(result).rejects.toMatchObject({ code: 'CODEX_CLI_EXIT' });
+    emitLine(child, { type: 'thread.started', thread_id: THREAD_ID });
+    child.stderr.push('no rollout found for thread id 123e4567');
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit('exit', 1);
+    await assertion;
+  });
+
+  it('does not classify an aborted run as a resume miss', async () => {
+    const controller = new AbortController();
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0, abortController: controller }));
+    controller.abort();
+    child.stderr.push('no rollout found for thread id 123e4567');
+    await new Promise(resolve => setImmediate(resolve));
+    child.emit('exit', 143);
+    const error = await result.catch(e => e);
+    expect(error.code).toBe('CODEX_CLI_EXIT');
+    expect(error.code).not.toBe('CODEX_RESUME_NOT_FOUND');
+  });
+});

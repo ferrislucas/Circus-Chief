@@ -6,6 +6,12 @@ const enabled = { id: 'openai-default', name: 'OpenAI', kind: 'openai', enabled:
 const disabled = { id: 'google-default', name: 'Google', kind: 'google', enabled: false };
 
 describe('ProviderAllowanceService', () => {
+  it('discards historical response-header observations', () => {
+    const service = new ProviderAllowanceService({ providerRepository: { getAll: () => [enabled] } });
+    service.observe({ providerId: enabled.id, source: 'observed-header', status: 'critical', updatedAt: 1,
+      allowances: [{ key: 'requests', label: 'Requests', remaining: 1, limit: 100, unit: 'requests', resetsAt: 42 }] });
+    expect(service.getSnapshots().snapshots[0]).toMatchObject({ status: 'unknown', source: null, allowances: [], updatedAt: null });
+  });
   it('returns an explicit unknown snapshot for every enabled provider', () => {
     const service = new ProviderAllowanceService({
       providerRepository: { getAll: () => [enabled, disabled] },
@@ -407,7 +413,7 @@ describe('ProviderAllowanceService', () => {
 
     service.observe({
       providerId: enabled.id, providerName: enabled.name, providerKind: enabled.kind,
-      status: 'available', source: 'observed-header', updatedAt: 1, staleAfterMs: -5_000, unavailableReason: null,
+      status: 'available', source: 'provider', updatedAt: 1, staleAfterMs: -5_000, unavailableReason: null,
       allowances: [{ key: 'requests', label: 'Requests', remaining: 75, limit: 100, remainingPercent: 75, unit: 'requests', resetsAt: -4_999 }],
     });
 
@@ -426,6 +432,27 @@ describe('ProviderAllowanceService', () => {
       const stored = service.observe(observed);
 
       expect(service.getSnapshot(enabled.id)).toEqual(stored);
+    });
+
+    it('degrades a historical observed-header row to unknown on read (FR-34)', () => {
+      const service = new ProviderAllowanceService({ providerRepository: { getAll: () => [enabled] } });
+      service.observe({
+        ...observed,
+        source: 'observed-header',
+        status: 'critical',
+        allowances: [{ key: 'requests', label: 'Requests', remaining: 1, limit: 100, remainingPercent: 1, unit: 'requests', resetsAt: 3 }],
+      });
+
+      // The scheduling read path (not only getSnapshots) must never surface
+      // a retired response-header observation as live allowance data.
+      expect(service.getSnapshot(enabled.id)).toEqual(expect.objectContaining({
+        providerId: enabled.id,
+        status: 'unknown',
+        source: null,
+        allowances: [],
+        updatedAt: null,
+        unavailableReason: expect.stringContaining('No verified'),
+      }));
     });
 
     it('returns null for an unknown provider id', () => {

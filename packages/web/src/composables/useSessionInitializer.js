@@ -269,9 +269,6 @@ export function useSessionInitializer({
     handlers.push(
       onConversationDeleted((conversationId, newActiveConv) => {
         sessionsStore.removeConversation(conversationId, newActiveConv, sessionId);
-        if (newActiveConv) {
-          sessionsStore.fetchMessages(sessionId, false);
-        }
       })
     );
 

@@ -24,6 +24,73 @@ describe('SessionConversations Store', () => {
     vi.clearAllMocks();
   });
 
+  it('loads remote fork history and discards an older activation response', async () => {
+    const store = useSessionConversationsStore();
+    store.conversations = [{ id: 'source', isActive: true }];
+    store.activeConversationId = 'source';
+    store.messages = [{ id: 'turn-5' }];
+    let resolveFirst;
+    api.getConversationMessages.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce([{ id: 'turn-2' }]);
+    api.getSessionWorkLogs.mockResolvedValue({});
+
+    store.addConversation({ id: 'first', sessionId: 'session', isActive: true }, 'session');
+    store.addConversation({ id: 'fork', sessionId: 'session', isActive: true }, 'session');
+    await vi.waitFor(() => expect(store.messages).toEqual([{ id: 'turn-2' }]));
+    resolveFirst([{ id: 'old' }]);
+    await Promise.resolve();
+    expect(store.messages).toEqual([{ id: 'turn-2' }]);
+  });
+
+  it('does not restore remote history after the store is cleared', async () => {
+    const store = useSessionConversationsStore();
+    let resolveMessages;
+    api.getConversationMessages.mockImplementationOnce(() => new Promise(resolve => { resolveMessages = resolve; }));
+    api.getSessionWorkLogs.mockResolvedValue({});
+    store.addConversation({ id: 'fork', sessionId: 'session', isActive: true }, 'session');
+    store.clearConversations();
+    resolveMessages([{ id: 'stale' }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.messages).toEqual([]);
+  });
+
+  it('does not let a remote fetch overwrite a subsequent local switch', async () => {
+    const store = useSessionConversationsStore();
+    store.conversations = [{ id: 'source', isActive: true }, { id: 'local' }];
+    store.activeConversationId = 'source';
+    let resolveRemote;
+    api.getConversationMessages.mockImplementationOnce(() => new Promise(resolve => { resolveRemote = resolve; }))
+      .mockResolvedValueOnce([{ id: 'local-history' }]);
+    api.getSessionWorkLogs.mockResolvedValue({});
+    api.updateConversation.mockResolvedValue({});
+    store.addConversation({ id: 'remote', sessionId: 'session', isActive: true }, 'session');
+    await store.switchConversation('session', 'local');
+    resolveRemote([{ id: 'remote-history' }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.messages).toEqual([{ id: 'local-history' }]);
+  });
+
+  it('requests a prompt-free fork and loads its copied history', async () => {
+    const store = useSessionConversationsStore();
+    store.conversations = [{ id: 'source', isActive: true }];
+    store.activeConversationId = 'source';
+    store.messages = [{ id: 'stale' }];
+    store.workLogs = { stale: [{ id: 'log' }] };
+    const clearStreamingState = vi.fn();
+    api.branchConversation.mockResolvedValue({ id: 'fork', isActive: true });
+    api.getConversationMessages.mockResolvedValue([{ id: 'copied' }]);
+    api.getSessionWorkLogs.mockResolvedValue({});
+
+    await store.branchConversation('session', 'source', { messageId: 'reply', clearStreamingState });
+    await vi.waitFor(() => expect(store.messages).toEqual([{ id: 'copied' }]));
+    expect(api.branchConversation).toHaveBeenCalledWith('session', 'source', { messageId: 'reply' });
+    expect(store.activeConversationId).toBe('fork');
+    expect(store.workLogs.stale).toBeUndefined();
+    expect(clearStreamingState).toHaveBeenCalledOnce();
+  });
+
   describe('initial state', () => {
     it('has empty defaults', () => {
       const store = useSessionConversationsStore();
