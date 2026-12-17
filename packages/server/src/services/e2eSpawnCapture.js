@@ -235,9 +235,17 @@ function summarizeSpawnOptions(agentType, spawnOptions) {
 
   return {
     model: valueAfter(args, '-m'),
-    sandbox: valueAfter(args, '--sandbox'),
+    sandbox: valueAfter(args, '--sandbox') ?? configValue(args, 'sandbox_mode'),
     config: valuesAfter(args, '-c'),
   };
+}
+
+// Resume turns pass the sandbox as `-c sandbox_mode=<mode>` instead of the
+// fresh-turn `--sandbox <mode>` flag; summarize both shapes identically.
+function configValue(args, key) {
+  const prefix = `${key}=`;
+  const value = valuesAfter(args, '-c').find((entry) => entry.startsWith(prefix));
+  return value ? value.slice(prefix.length) : null;
 }
 
 function valueAfter(args, flag) {

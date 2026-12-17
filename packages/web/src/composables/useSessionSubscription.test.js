@@ -11,6 +11,7 @@ vi.mock('vue', () => ({
 }));
 
 // Mock WebSocket
+const wsInstances = [];
 class MockWebSocket {
   static OPEN = 1;
   static CLOSED = 3;
@@ -23,6 +24,7 @@ class MockWebSocket {
     this.onclose = null;
     this.onerror = null;
     this.sentMessages = [];
+    wsInstances.push(this);
 
     setTimeout(() => {
       if (this.onopen) {
@@ -58,6 +60,7 @@ describe('useSessionSubscription', () => {
     vi.clearAllMocks();
     vi.resetModules();
     onUnmountedCallback = null;
+    wsInstances.length = 0;
     globalThis.WebSocket = MockWebSocket;
   });
 
@@ -255,6 +258,44 @@ describe('useSessionSubscription', () => {
       // Since the composable uses the shared on/off, we can test
       // the filtering by calling the registered handler
       expect(statusCb).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('context:replay routing (FR-29)', () => {
+    it('delivers CONTEXT_REPLAY payloads for the subscribed session', async () => {
+      const mod = await import('./useSessionSubscription.js');
+      const sub = mod.useSessionSubscription('sess-replay');
+
+      const callback = vi.fn();
+      const unsub = sub.onContextReplay(callback);
+      expect(typeof unsub).toBe('function');
+
+      wsInstances.at(-1).receiveMessage(WS_MESSAGE_TYPES.CONTEXT_REPLAY, {
+        sessionId: 'sess-replay',
+        reason: 'resume_miss',
+        message: 'replay notice',
+      });
+      wsInstances.at(-1).receiveMessage(WS_MESSAGE_TYPES.CONTEXT_REPLAY, {
+        sessionId: 'sess-other',
+        reason: 'resume_miss',
+        message: 'other session',
+      });
+      await Promise.resolve();
+
+      expect(callback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        sessionId: 'sess-replay',
+        reason: 'resume_miss',
+        message: 'replay notice',
+      }));
+
+      unsub();
+      wsInstances.at(-1).receiveMessage(WS_MESSAGE_TYPES.CONTEXT_REPLAY, {
+        sessionId: 'sess-replay',
+        reason: 'resume_miss',
+        message: 'after unsubscribe',
+      });
+      await Promise.resolve();
+      expect(callback).toHaveBeenCalledTimes(1);
     });
   });
 });

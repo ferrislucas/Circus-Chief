@@ -17,7 +17,6 @@ import { agentGateway } from '../agents/AgentGateway.js';
 import { LoggingAgentWrapper } from '../agents/LoggingAgentWrapper.js';
 import { VCRAgentAdapter } from '../agents/vcr/VCRAgentAdapter.js';
 import { isE2ESpawnCaptureEnabled } from './e2eSpawnCapture.js';
-import { isE2EOpenAIAllowanceFixtureEnabled } from './e2eOpenAIAllowanceFixture.js';
 import { getProviderAllowanceObserver } from './providerAllowanceServiceInstance.js';
 import { buildAgentConfig, buildAgentEnv } from './sessionAgentConfig.js';
 import { closeOwnWork } from './workflowSessionService.js';
@@ -56,10 +55,7 @@ export function createAgentForSession(agentType = DEFAULT_AGENT_TYPE, config = {
   const mergedConfig = { ...buildAgentConfig(agentType, session), ...allowance, ...config };
   const baseAgent = agentGateway.createAgent(agentType, mergedConfig);
 
-  // Wrap with VCR adapter if in VCR mode — except the sessions that exist to
-  // execute the production adapter against the injected OpenAI allowance
-  // fixture: VCR replay would bypass that adapter boundary entirely.
-  const agent = process.env.VCR_MODE && !isE2ESpawnCaptureEnabled() && !isE2EOpenAIAllowanceFixtureEnabled(mergedConfig)
+  const agent = process.env.VCR_MODE && !isE2ESpawnCaptureEnabled()
     ? new VCRAgentAdapter(baseAgent, { cassetteDir: 'tests/e2e/cassettes' })
     : baseAgent;
 

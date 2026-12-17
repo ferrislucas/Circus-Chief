@@ -343,7 +343,6 @@ describe('Sessions Archive API', () => {
     }
 
     beforeEach(() => {
-      process.env.USE_CODEX_DIRECT_API = '1';
       const board = kanbanBoards.create(project.id);
       const lanes = kanbanLanes.getByBoardId(board.id);
       kanbanLanes.update(lanes[0].id, { onEnterPrompt: 'Do the work', concurrencyLimit: 1 });

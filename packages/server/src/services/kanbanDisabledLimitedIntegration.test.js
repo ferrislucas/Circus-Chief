@@ -75,7 +75,6 @@ describe('disabled x limited lane integration (Issue 25)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.USE_CODEX_DIRECT_API = '1';
 
     const project = projects.create('Test Project', '/tmp/test');
     projectId = project.id;

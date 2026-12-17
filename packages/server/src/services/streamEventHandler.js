@@ -223,7 +223,7 @@ function handleAssistantEvent(sessionId, event, controller) {
   // Using assistant event would double-count the usage
 
   if (textContent) {
-    handleAssistantTextContent(sessionId, textContent, toolUseBlocks);
+    handleAssistantTextContent(sessionId, textContent, toolUseBlocks, event.uuid);
   }
 
   // Check for TodoWrite tool and update todos
@@ -249,7 +249,7 @@ function handleAssistantEvent(sessionId, event, controller) {
  * @param {string} textContent
  * @param {Array} toolUseBlocks
  */
-function handleAssistantTextContent(sessionId, rawTextContent, toolUseBlocks) {
+function handleAssistantTextContent(sessionId, rawTextContent, toolUseBlocks, agentMessageId) {
   // Finding #2: assistant prose can echo a secret the model read via a tool
   // (env tokens, gh-hosts credentials). Scrub at the same choke point as
   // tool inputs/outputs, before the text is persisted OR broadcast.
@@ -258,7 +258,7 @@ function handleAssistantTextContent(sessionId, rawTextContent, toolUseBlocks) {
   const activeConversation = conversations.getActiveBySessionId(sessionId);
   const conversationId = activeConversation?.id || null;
   const currentModel = currentModels.get(sessionId) || null;
-  const message = messages.create(sessionId, 'assistant', textContent, { toolUse, conversationId, model: currentModel });
+  const message = messages.create(sessionId, 'assistant', textContent, { toolUse, conversationId, model: currentModel, agentMessageId: agentMessageId || null });
 
   // The persisted assistant message is durable observable activity: a
   // tier-backed attempt that has produced it owns the conversation from this

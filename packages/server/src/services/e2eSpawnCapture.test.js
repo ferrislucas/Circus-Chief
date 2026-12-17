@@ -128,6 +128,34 @@ describe('e2eSpawnCapture', () => {
     });
   });
 
+  it('summarizes the Codex resume sandbox from the -c sandbox_mode config (no --sandbox flag)', () => {
+    const captureFile = join(tempDir, 'capture.jsonl');
+    process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;
+
+    captureSpawnAttempt('codex', {
+      command: 'codex',
+      args: [
+        'exec',
+        'resume',
+        '--json',
+        '--skip-git-repo-check',
+        '-c',
+        'sandbox_mode=read-only',
+        '-m',
+        'gpt-5.6',
+        '123e4567-e89b-42d3-a456-426614174000',
+        '-',
+      ],
+      cwd: tempDir,
+    });
+
+    const record = JSON.parse(readFileSync(captureFile, 'utf8').trim());
+    expect(record.options).toMatchObject({
+      model: 'gpt-5.6',
+      sandbox: 'read-only',
+    });
+  });
+
   it('captures Gemini spawn attempts with summarized options', () => {
     const captureFile = join(tempDir, 'capture.jsonl');
     process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;

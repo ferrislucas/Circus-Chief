@@ -298,6 +298,21 @@ describe('CodexRolloutWatcher', () => {
     }));
   });
 
+  it('finds a resumed thread whose rollout lives in a much older day directory', async () => {
+    const observer = vi.fn();
+    const watcher = makeWatcher(observer, { startedAfterMs: clock.now() - 5_000 });
+    const sessionId = 'd3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3';
+    // Five days before the watcher's start day (2026/09/19).
+    seedSessionRolloutFile(home, sessionId, tokenCountLine(20), { day: '14' });
+
+    watcher.pin(sessionId);
+    await pollTimes(watcher, 2);
+
+    expect(observer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      allowances: [expect.objectContaining({ remainingPercent: 80 })],
+    }));
+  });
+
   it('logs observer failures as observer-error, not as read errors, and keeps polling', async () => {
     const observer = vi.fn(() => { throw new Error('observer exploded'); });
     const watcher = makeWatcher(observer, { sessionId: 'test-session' });

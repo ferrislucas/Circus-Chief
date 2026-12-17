@@ -12,6 +12,7 @@ import {
   handleSessionError, cleanupSessionState,
 } from './streamEventHandler.js';
 import { shouldRescheduleOnError, _checkProactiveReschedule } from './sessionErrors.js';
+import { isRecoverableCodexResumeMiss, prepareCodexReplayRetry } from './codexResumeFallback.js';
 import { assertConcreteStartModel } from './tierIdentity.js';
 import { _dispatchStartPath } from './sessionTierFailover.js';
 import { shouldRethrowForTierFailover, reportTierMemberFailureHealth } from './tierFailureHealth.js';
@@ -148,19 +149,6 @@ async function completeSuccessfulTurn({ sessionId, interactive, workflowTurn, wa
   }
 }
 
-/**
- * Tier failover: when this attempt is part of a tier failover loop AND the
- * error is failover-eligible, the normal error-handling side effects
- * (status=error, visible error message, SESSION_ERROR broadcast, summary
- * generation) must be skipped — they would be misleading since we're about to
- * transparently retry on the next tier member. The caller rethrows instead so
- * the failover loop in sessionTierFailover.js can catch it and advance.
- *
- * @param {string} sessionId
- * @param {Error} error
- * @param {Object|null} tierContext
- * @returns {boolean} true when the error should be rethrown untouched
- */
 /**
  * Inject the durable workflow turn token into the agent's environment so the
  * agent's card-move API can attribute a deferred move to this exact execution
@@ -442,8 +430,22 @@ function settleFenceParkedExecutionState(sessionId) {
  * Consume one provider stream and capture whether activity preceded a streamed
  * terminal error. The capture must happen before the result handler persists
  * its own visible error message, which is not provider activity to replay.
+ * FR-26: a resume attempt whose stored Codex thread is gone is retried exactly
+ * once as a fresh-thread transcript replay (never on abort — see the gate).
  */
 async function executeProviderStream({ sessionId, agent, providerQueryParams, agentCallMeta, controller, tierContext }) {
+  try {
+    return await consumeProviderStream({ sessionId, agent, providerQueryParams, agentCallMeta, controller, tierContext });
+  } catch (error) {
+    if (!controller.signal.aborted && isRecoverableCodexResumeMiss(error, providerQueryParams)) {
+      const { retryQueryParams, retryAgentCallMeta } = prepareCodexReplayRetry({ sessionId, providerQueryParams, agentCallMeta });
+      return consumeProviderStream({ sessionId, agent, providerQueryParams: retryQueryParams, agentCallMeta: retryAgentCallMeta, controller, tierContext });
+    }
+    throw error;
+  }
+}
+
+async function consumeProviderStream({ sessionId, agent, providerQueryParams, agentCallMeta, controller, tierContext }) {
   let observableActivityBeforeTerminalError = false;
   for await (const event of agent.execute(providerQueryParams, agentCallMeta)) {
     if (controller.signal.aborted) break;
@@ -533,14 +535,10 @@ export async function runSessionCore(sessionId, prompt, workingDirectory, config
   const { session, activeConversation, promptWithAttachments } =
     admitSessionStart(sessionId, prompt, { model, providerId, fileAttachments, controller });
 
-  const startCtx = {
-    session, systemPrompt, activeConversation, controller, callbacks,
-    beforeProviderExecute, onProviderDispatchInitiated,
-  };
+  const startCtx = { session, systemPrompt, activeConversation, controller, callbacks, beforeProviderExecute, onProviderDispatchInitiated };
 
   // ── Tier failover path / standard (non-tier) path ─────────────────────────
-  const execution = await _dispatchStartPath(sessionId, promptWithAttachments, workingDirectory,
-    { startCtx, model, providerId, controller });
+  const execution = await _dispatchStartPath(sessionId, promptWithAttachments, workingDirectory, { startCtx, model, providerId, controller });
 
   // A start path only returns a result when the dispatch was rejected before
   // reaching the provider (e.g. lane-run ownership lost); anything else means

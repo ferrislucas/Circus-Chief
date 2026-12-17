@@ -185,6 +185,7 @@ export const SESSION_ERROR_FIXTURES = [
     'gate must stay false: a JSON parse error is not a capacity error and must',
     'never switch providers.',
   ].join(' '), { rescheduleTrigger: true }),
+  row('Codex CLI not found. Install it (`npm i -g @openai/codex@latest`), run `codex login`, and make sure `codex` is on PATH.', 'terminal', 'codexCliRunner.js — missing CLI', { providerKind: 'openai' }),
   row('file not found: /foo/bar', 'terminal', `${SRC_TESTS} — filesystem error`),
   row('Command failed with exit code 1', 'terminal', `${SRC_TESTS} — process exit error`),
   row('ECONNREFUSED', 'terminal', `${SRC_TESTS} — network refusal (not a capacity error)`),

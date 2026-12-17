@@ -703,7 +703,7 @@ describe('ProviderAllowanceIndicators', () => {
     vi.setSystemTime(new Date('2026-01-02T10:00:00Z'));
     const store = useProviderAllowancesStore();
     store.snapshots = [{
-      ...snapshot({ status: 'critical', source: 'observed-header', updatedAt: Date.parse('2026-01-02T09:30:00Z') }),
+      ...snapshot({ status: 'critical', source: 'provider', updatedAt: Date.parse('2026-01-02T09:30:00Z') }),
       stale: true,
     }];
     const wrapper = mount(ProviderAllowanceIndicators, { attachTo: document.body });
@@ -762,7 +762,7 @@ describe('ProviderAllowanceIndicators', () => {
     store.snapshots = [{
       ...snapshot({
         status: 'warning',
-        source: 'observed-header',
+        source: 'provider',
         updatedAt: Date.parse('2026-01-02T09:30:00Z'),
         resetsAt: Date.parse('2026-01-02T12:00:00Z'),
       }),
@@ -776,7 +776,7 @@ describe('ProviderAllowanceIndicators', () => {
 
     const detail = wrapper.find('.provider-detail');
     expect(detail.text()).toContain('Warning');
-    expect(detail.text()).toContain('Source: Observed from provider response headers');
+    expect(detail.text()).toContain('Source: Reported by provider');
     expect(detail.text()).toContain('resets in 2 hours');
     expect(detail.find('time[datetime="2026-01-02T12:00:00.000Z"]').exists()).toBe(true);
     expect(detail.text()).toContain('Last updated 30 minutes ago');

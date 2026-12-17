@@ -154,12 +154,7 @@ Each agent type is registered in `packages/server/src/agents/AgentGateway.js` an
 
 ### Codex Agent Details
 
-The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) supports two execution paths:
-
-1. **CLI path (default)** — spawns `codex exec --json --skip-git-repo-check`, maps Codex JSONL events into the shared agent event shape, and applies session mode via the Codex `--sandbox` flag (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`).
-2. **Direct API path (fallback)** — activated via `USE_CODEX_DIRECT_API=1` or after the CLI is unavailable, streams Chat Completions through the OpenAI SDK, and requires `OPENAI_API_KEY`.
-
-The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API fallback sends requests through the OpenAI SDK, outside the Codex CLI sandbox.
+The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) runs the Codex CLI, maps JSONL events into the shared agent event shape, and applies session sandbox settings (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`). It passes configured reasoning effort and commit attribution to Codex. When no `OPENAI_API_KEY` is present in the session environment, Codex can use its saved login. Install and authenticate the CLI before starting a Codex session.
 
 **MCP server forwarding:** Codex forwards only approved project `.mcp.json` MCP servers. User-level `~/.claude.json` MCP servers and local Claude project-entry MCP servers (from the project key in `~/.claude.json`) are not forwarded to Codex.
 
@@ -169,7 +164,9 @@ The CLI path passes configured reasoning effort to Codex. When the session has n
 | Reasoning effort | ✅ |
 | Tool use | ✅ |
 | Thinking | ❌ |
-| Resume | ❌ |
+| Resume | ✅ |
+
+**Native thread resume:** follow-up turns on a Codex conversation resume the stored Codex thread natively (`codex exec resume --json --skip-git-repo-check -c sandbox_mode=<mode> -m <model> [options...] <thread-id> -`). This requires Codex CLI **>= 0.124.0** (upgrade with `npm i -g @openai/codex@latest`); older CLIs fail with an explicit upgrade error. When the stored thread can no longer be restored (deleted rollout, legacy synthetic handle from the removed direct-API path), the turn degrades once to conversation-transcript replay and viewers are notified via the `context:replay` WebSocket event.
 
 Supported OpenAI models: GPT-6 Astra, GPT-5.6 Sol (the default), GPT-5.6 Terra, GPT-5.6 Luna, GPT-5.4, GPT-5.4 mini, and GPT-5.3-Codex. GPT-6 Astra and the GPT-5.6 family are available for new selections; older GPT-5.x models remain available for existing sessions and are hidden from new selections by default.
 

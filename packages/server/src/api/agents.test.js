@@ -44,7 +44,7 @@ describe('Agents API', () => {
         thinking: false,
         reasoningEffort: true,
         toolUse: true,
-        resume: false,
+        resume: true,
       });
 
       expect(muse.capabilities).toEqual({
