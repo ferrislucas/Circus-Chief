@@ -53,7 +53,6 @@ function mountTimeline(props = {}, listeners = {}) {
     attrs: listeners,
     global: {
       stubs: {
-        StreamingMessage: { template: '<div class="streaming-stub"></div>' },
         TokenCostPanel: { template: '<div class="token-cost-stub"></div>' },
       },
     },
@@ -109,8 +108,7 @@ describe('ConversationMessages fork UI (FR-1, FR-16, FR-21, FR-28, AC-1, AC-8)',
       fakeStore.partialText = 'streaming…';
       const wrapper = mountTimeline({ sessionStatus: 'waiting' });
       await flushPromises();
-      // The real StreamingMessage renders (stub keys do not match script-setup
-      // SFCs in this environment); it must never carry a fork control.
+      // The real StreamingMessage must never carry a fork control.
       expect(wrapper.find('.message-streaming').exists()).toBe(true);
       expect(wrapper.find('.message-streaming [data-testid="fork-message-btn"]').exists()).toBe(false);
     });
