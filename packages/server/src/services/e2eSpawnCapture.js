@@ -108,23 +108,23 @@ function scheduleErrorOutcome(outcome, { processStub, stdout, stderr }) {
  * Schedule the 'output_then_error' outcome: partial assistant output, then a
  * scripted failure after `outcome.failDelayMs`.
  */
-function scheduleOutputThenErrorOutcome(agentType, outcome, { processStub, stdout, stderr }) {
+function scheduleOutputThenErrorOutcome(agentType, outcome, { processStub, stdout, stderr, threadId }) {
   const message = outcome.message || OUTCOME_MESSAGES.service_unavailable;
   const outputDelayMs = outcome.delayMs ?? 15;
   const failDelayMs = outcome.failDelayMs ?? 50;
   setTimeout(() => {
     if (processStub.killed || processStub.exitCode !== null) return;
-    writePartialAgentOutput(agentType, stdout);
+    writePartialAgentOutput(agentType, stdout, threadId);
     setTimeout(() => failCapturedProcess({ processStub, stdout, stderr, message }), failDelayMs);
   }, outputDelayMs);
 }
 
 /** Schedule a 'success' / 'delayed_success' completion. */
-function scheduleSuccessOutcome(agentType, outcome, { processStub, stdin, stdout, stderr }) {
+function scheduleSuccessOutcome(agentType, outcome, { processStub, stdin, stdout, stderr, threadId }) {
   const scriptedDelayMs = outcome.type === 'delayed_success' ? (outcome.delayMs ?? 300) : 0;
   const runComplete = () => {
     if (processStub.killed || processStub.exitCode !== null) return;
-    writeCapturedAgentEvents(agentType, stdout);
+    writeCapturedAgentEvents(agentType, stdout, threadId);
     finishProcess({ processStub, stdout, stderr, code: 0, signal: null });
   };
   const complete = () => setTimeout(runComplete, scriptedDelayMs);
@@ -144,6 +144,9 @@ export function createCapturedSpawnProcess(agentType, spawnOptions = {}) {
   const modelId = modelIdFromSpawnOptions(agentType, spawnOptions);
   const outcome = consumeScriptedOutcome(providerId, modelId);
   const ctx = createProcessStub();
+  if (agentType === 'codex' && spawnOptions.args?.[1] === 'resume') {
+    ctx.threadId = spawnOptions.args.at(-2);
+  }
 
   // 'cancelled' — the scripted process never completes on its own; it only
   // responds to an explicit kill() (mirrors a real hung/long-running CLI so

@@ -10,6 +10,7 @@
  * after the provider generator has settled.
  */
 
+import { canResumeConversation } from './codexResumeEligibility.js';
 import { sessions, messages, attachments, conversations } from '../database.js';
 import { resolveAgentTypeFromModel, resolveProviderFromModel, resolveProviderMetadataFromModel, buildSessionEnv } from './sessionProvider.js';
 import { checkCrossKindSwitch, reconcileAgentTypeForRun, deriveAgentTypeUpdate, isCrossKindSwitchAllowed, pendingModelClearanceForKindSwitch } from './sessionAgentGuard.js';
@@ -196,7 +197,7 @@ async function buildContinueParams({
   modelChanged, activeConversation, promptWithAttachments,
   workingDirectory, controller, agentType, agent, commitAttributionOverride,
 }) {
-  const canResume = activeConversation.claudeSessionId && !modelChanged && agent.supportsResume();
+  const canResume = canResumeConversation(agentType, agent, activeConversation.claudeSessionId, modelChanged);
 
   // The native chain is gone but the turn detects no switch (picker-PATCH
   // cleared it ahead of time) and the adapter won't self-supply history:

@@ -157,9 +157,9 @@ Each agent type is registered in `packages/server/src/agents/AgentGateway.js` an
 The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) supports two execution paths:
 
 1. **CLI path (default)** — spawns `codex exec --json --skip-git-repo-check`, maps Codex JSONL events into the shared agent event shape, and applies session mode via the Codex `--sandbox` flag (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`).
-2. **Direct API path (fallback)** — activated via `USE_CODEX_DIRECT_API=1` or after the CLI is unavailable, streams Chat Completions through the OpenAI SDK, and requires `OPENAI_API_KEY`.
+2. **Direct API path (legacy)** — available to explicitly configured adapter instances; it streams Chat Completions through the OpenAI SDK and requires `OPENAI_API_KEY`. Application sessions use the CLI.
 
-The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API fallback sends requests through the OpenAI SDK, outside the Codex CLI sandbox.
+The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API path sends requests through the OpenAI SDK, outside the Codex CLI sandbox. UUID thread handles resume through the CLI (version 0.124.0 or newer), with the current sandbox and non-interactive approval policy applied; legacy handles continue with transcript replay.
 
 **MCP server forwarding:** Codex forwards only approved project `.mcp.json` MCP servers. User-level `~/.claude.json` MCP servers and local Claude project-entry MCP servers (from the project key in `~/.claude.json`) are not forwarded to Codex.
 
@@ -169,7 +169,7 @@ The CLI path passes configured reasoning effort to Codex. When the session has n
 | Reasoning effort | ✅ |
 | Tool use | ✅ |
 | Thinking | ❌ |
-| Resume | ❌ |
+| Resume | ⚠️ Native CLI continuation; live plan-mode write-denial verification pending |
 
 Supported OpenAI models: GPT-6 Astra, GPT-5.6 Sol (the default), GPT-5.6 Terra, GPT-5.6 Luna, GPT-5.4, GPT-5.4 mini, and GPT-5.3-Codex. GPT-6 Astra and the GPT-5.6 family are available for new selections; older GPT-5.x models remain available for existing sessions and are hidden from new selections by default.
 

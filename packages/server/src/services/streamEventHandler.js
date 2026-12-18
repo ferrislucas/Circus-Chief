@@ -187,7 +187,7 @@ function handleSystemEvent(sessionId, event) {
 
   // Save Claude session ID to the active conversation for context isolation
   const activeConversation = conversations.getActiveBySessionId(sessionId);
-  if (activeConversation) {
+  if (activeConversation && !event.preserveSessionId) {
     conversations.update(activeConversation.id, {
       claudeSessionId: event.session_id,
     });
