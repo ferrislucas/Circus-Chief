@@ -235,7 +235,8 @@ function summarizeSpawnOptions(agentType, spawnOptions) {
 
   return {
     model: valueAfter(args, '-m'),
-    sandbox: valueAfter(args, '--sandbox'),
+    sandbox: valuesAfter(args, '-c').filter((value) => value.startsWith('sandbox_mode=')).at(-1)?.slice('sandbox_mode='.length)
+      ?? valueAfter(args, '--sandbox'),
     config: valuesAfter(args, '-c'),
   };
 }

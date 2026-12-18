@@ -128,6 +128,17 @@ describe('e2eSpawnCapture', () => {
     });
   });
 
+  it('captures the final sandbox override on Codex resume spawns', () => {
+    const captureFile = join(tempDir, 'capture.jsonl');
+    process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;
+    captureSpawnAttempt('codex', {
+      command: 'codex',
+      args: ['exec', 'resume', '-c', 'sandbox_mode=workspace-write', '-c', 'sandbox_mode=read-only'],
+    });
+    const record = JSON.parse(readFileSync(captureFile, 'utf8').trim());
+    expect(record.options.sandbox).toBe('read-only');
+  });
+
   it('captures Gemini spawn attempts with summarized options', () => {
     const captureFile = join(tempDir, 'capture.jsonl');
     process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;
