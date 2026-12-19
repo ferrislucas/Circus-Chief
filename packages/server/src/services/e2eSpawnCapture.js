@@ -129,8 +129,8 @@ function scheduleSuccessOutcome(agentType, outcome, { processStub, stdin, stdout
   };
   const complete = () => setTimeout(runComplete, scriptedDelayMs);
 
-  if (agentType === 'claude-code' || agentType === 'gemini') {
-    // Claude Code and Gemini don't pass prompts via stdin (they use CLI args).
+  if (agentType === 'claude-code') {
+    // Claude Code doesn't pass prompts via stdin (they use CLI args).
     // Complete after a short delay to simulate process execution.
     setTimeout(complete, 10);
   } else {
@@ -174,7 +174,7 @@ export function createCapturedSpawnProcess(agentType, spawnOptions = {}) {
  *    exitError from `error.message` (prefixed with "Failed to spawn Claude
  *    Code process: ", which still contains our scripted substrings for
  *    pattern matching in sessionErrors.js);
- *  - the Codex/Gemini CLI runners' `child.on('error', ...)` handler calls
+ *  - the Codex CLI runners' `child.on('error', ...)` handler calls
  *    `state.failWith(error)` directly, using our message unmodified.
  * `.code` is intentionally left unset on the Error so neither runner mistakes
  * this for an ENOENT-style "CLI not installed" condition.
@@ -182,7 +182,7 @@ export function createCapturedSpawnProcess(agentType, spawnOptions = {}) {
  * Exits with code=null/signal=null: a no-op for the claude-code SDK's exit
  * handler (`getProcessExitError` only overwrites `exitError` for a non-null
  * code or a truthy signal), so it can never clobber the exitError set by the
- * `error` emission above; for Codex/Gemini, `handleChildExit` is guarded by
+ * `error` emission above; for Codex, `handleChildExit` is guarded by
  * `!state.error`, which is already set by the time this runs.
  */
 function failCapturedProcess({ processStub, stdout, stderr, message }) {
@@ -208,9 +208,7 @@ function summarizeSpawnEnv(env = {}) {
   if (Object.prototype.hasOwnProperty.call(env, 'CIRCUSCHIEF_COMMIT_ATTRIBUTION')) {
     summary.CIRCUSCHIEF_COMMIT_ATTRIBUTION = env.CIRCUSCHIEF_COMMIT_ATTRIBUTION;
   }
-  if (Object.prototype.hasOwnProperty.call(env, 'GEMINI_CLI_TRUST_WORKSPACE')) {
-    summary.GEMINI_CLI_TRUST_WORKSPACE = env.GEMINI_CLI_TRUST_WORKSPACE;
-  }
+
   if (Object.keys(summary).length === 0) return {};
   return summary;
 }
@@ -227,14 +225,7 @@ function summarizeSpawnOptions(agentType, spawnOptions) {
     };
   }
 
-  if (agentType === 'gemini') {
-    return {
-      model: valueAfter(args, '-m'),
-      outputFormat: valueAfter(args, '--output-format'),
-      approvalMode: optionValue(args, '--approval-mode'),
-      prompt: valueAfter(args, '-p'),
-    };
-  }
+
 
   return {
     model: valueAfter(args, '-m'),
@@ -250,13 +241,7 @@ function valueAfter(args, flag) {
   return args[index + 1] ?? null;
 }
 
-function optionValue(args, flag) {
-  const separateValue = valueAfter(args, flag);
-  if (separateValue !== null) return separateValue;
-  const prefix = `${flag}=`;
-  const arg = args.find((value) => value.startsWith(prefix));
-  return arg ? arg.slice(prefix.length) : null;
-}
+
 
 function valuesAfter(args, flag) {
   const values = [];

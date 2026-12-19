@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CLAUDE_MODELS, OPENAI_MODELS, GEMINI_MODELS } from '@circuschief/shared';
+import { CLAUDE_MODELS, OPENAI_MODELS } from '@circuschief/shared';
 import { DatabaseManager } from '../DatabaseManager.js';
 import { getModels } from '../providerModelOperations.js';
 import { providerMigrations } from './providerMigrations.js';
@@ -50,13 +50,7 @@ describe('fresh-install built-in model catalog order', () => {
     });
   });
 
-  it('orders google-default models to match GEMINI_MODELS catalog order (default-first)', () => {
-    withDb((db) => {
-      const models = getModels(db, 'google-default');
-      expect(models.map((m) => m.modelId)).toEqual(GEMINI_MODELS.map((m) => m.id));
-      expect(models[0].modelId).toBe('gemini-2.5-pro');
-    });
-  });
+
 });
 
 describe('OpenAI catalog synchronization for existing installations', () => {

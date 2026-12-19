@@ -422,38 +422,38 @@ describe('branch-continue failover edges (checked tier)', () => {
     }
   });
 
-  it('fails over to a Gemini successor after a quota error', async () => {
-    const googleProvider = modelProviders.create({ name: 'Branch Edge Google', kind: 'google' });
-    modelProviders.addModel(googleProvider.id, { modelId: 'branch-gemini', displayName: 'Branch Gemini' });
+  it('fails over to a Muse successor after a quota error', async () => {
+    const secondaryProvider = modelProviders.create({ name: 'Branch Edge Meta', kind: 'meta' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: 'branch-secondary', displayName: 'Branch Muse' });
     const { session, conversationId } = createSession(
       [
         { providerId: providerA.id, modelId: 'branch-a', position: 0 },
-        { providerId: googleProvider.id, modelId: 'branch-gemini', position: 1 },
+        { providerId: secondaryProvider.id, modelId: 'branch-secondary', position: 1 },
       ],
       { modelId: 'branch-a', providerId: providerA.id }
     );
     mockQuery.mockImplementationOnce(quotaFailureScript());
     const createAgent = agentGateway.createAgent.bind(agentGateway);
-    const geminiExecute = vi.fn(successScript());
+    const secondaryExecute = vi.fn(successScript());
     const spy = vi.spyOn(agentGateway, 'createAgent').mockImplementation((kind, ...args) =>
-      kind === 'gemini'
-        ? { execute: geminiExecute, supportsResume: () => false, needsConversationContext: () => true }
+      kind === 'muse'
+        ? { execute: secondaryExecute, supportsResume: () => false, needsConversationContext: () => true }
         : createAgent(kind, ...args));
 
     try {
       const result = await continueSessionWithExistingMessage(session.id, conversationId, tempDir, {});
 
       expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(geminiExecute).toHaveBeenCalledTimes(1);
-      expect(geminiExecute.mock.calls[0][0].options.model).toBe('branch-gemini');
+      expect(secondaryExecute).toHaveBeenCalledTimes(1);
+      expect(secondaryExecute.mock.calls[0][0].options.model).toBe('branch-secondary');
       expect(mockRescheduleSession).not.toHaveBeenCalled();
       expect(failoverEvents()).toHaveLength(1);
-      expect(failoverEvents()[0][2]).toMatchObject({ fromModel: 'branch-a', toModel: 'branch-gemini' });
-      expect(sessions.getById(session.id)).toMatchObject({ agentType: 'gemini', resolvedModel: 'branch-gemini', resolvedProviderId: googleProvider.id });
+      expect(failoverEvents()[0][2]).toMatchObject({ fromModel: 'branch-a', toModel: 'branch-secondary' });
+      expect(sessions.getById(session.id)).toMatchObject({ agentType: 'muse', resolvedModel: 'branch-secondary', resolvedProviderId: secondaryProvider.id });
       expect(result).toMatchObject({ started: true });
     } finally {
       spy.mockRestore();
-      clearUnhealthy(googleProvider.id, 'branch-gemini');
+      clearUnhealthy(secondaryProvider.id, 'branch-secondary');
     }
   });
 

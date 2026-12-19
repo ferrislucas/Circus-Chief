@@ -28,7 +28,7 @@ vi.mock('openai', () => {
 
 import { testProviderConnection, buildMuseTestArgs } from './providerTestService.js';
 
-function createMockGeminiChild() {
+function createMockProbeChild() {
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
@@ -257,95 +257,13 @@ describe('providerTestService', () => {
     });
   });
 
-  // ── Google/Gemini kind ────────────────────────────────────────────────
-
-  describe("kind='google'", () => {
-    it('success uses injected Gemini spawner with trust, approval mode, API key, and cwd', async () => {
-      const child = createMockGeminiChild();
-      const spawnGeminiProcess = vi.fn(() => child);
-
-      const promise = testProviderConnection({
-        kind: 'google',
-        authToken: 'gemini-key',
-        workingDirectory: '/tmp/gemini-workdir',
-      }, { spawnGeminiProcess });
-
-      child.emit('exit', 0);
-      const result = await promise;
-
-      expect(result).toEqual({
-        success: true,
-        message: 'Connection successful',
-        details: { model: 'gemini-2.5-flash' },
-      });
-      expect(spawnGeminiProcess).toHaveBeenCalledWith({
-        command: 'gemini',
-        args: ['-p', 'Hi', '--output-format', 'json', '--skip-trust', '--approval-mode=auto_edit', '-m', 'gemini-2.5-flash'],
-        cwd: '/tmp/gemini-workdir',
-        env: { GEMINI_API_KEY: 'gemini-key' },
-      });
-    });
-
-    it('non-zero exit maps stderr into failure shape', async () => {
-      const child = createMockGeminiChild();
-      const spawnGeminiProcess = vi.fn(() => child);
-
-      const promise = testProviderConnection({ kind: 'google' }, { spawnGeminiProcess });
-
-      child.stderr.emit('data', Buffer.from('bad auth\n'));
-      child.emit('exit', 1);
-      const result = await promise;
-
-      expect(result).toEqual({
-        success: false,
-        message: 'bad auth',
-        details: { code: undefined, type: 'Error' },
-      });
-    });
-
-    it('ENOENT maps to install-help failure message', async () => {
-      const child = createMockGeminiChild();
-      const spawnGeminiProcess = vi.fn(() => child);
-
-      const promise = testProviderConnection({ kind: 'google' }, { spawnGeminiProcess });
-      const error = new Error('spawn gemini ENOENT');
-      error.code = 'ENOENT';
-      child.emit('error', error);
-      const result = await promise;
-
-      expect(result).toEqual({
-        success: false,
-        message: 'Gemini CLI not found. Install via: npm install -g @google/gemini-cli',
-        details: { code: undefined, type: 'Error' },
-      });
-    });
-
-    it('timeout kills the process and returns failure shape', async () => {
-      vi.useFakeTimers();
-      const child = createMockGeminiChild();
-      const spawnGeminiProcess = vi.fn(() => child);
-
-      const promise = testProviderConnection({ kind: 'google', apiTimeoutMs: 25 }, { spawnGeminiProcess });
-      await vi.advanceTimersByTimeAsync(25);
-      const result = await promise;
-
-      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
-      expect(result).toEqual({
-        success: false,
-        message: 'Gemini CLI timed out after 25ms',
-        details: { code: undefined, type: 'Error' },
-      });
-      vi.useRealTimers();
-    });
-  });
-
   // ── Meta/Muse kind ────────────────────────────────────────────────────
 
   describe("kind='meta'", () => {
     it('success spawns headless muse exec with the configured model', async () => {
       const savedMuseBin = process.env.MUSE_BIN;
       delete process.env.MUSE_BIN;
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({
@@ -374,7 +292,7 @@ describe('providerTestService', () => {
     });
 
     it('errors out when no working directory is set (never server-cwd fallback)', async () => {
-      const spawnMuseProcess = vi.fn(() => createMockGeminiChild());
+      const spawnMuseProcess = vi.fn(() => createMockProbeChild());
 
       const result = await testProviderConnection({
         kind: 'meta',
@@ -417,7 +335,7 @@ describe('providerTestService', () => {
     });
 
     it('non-zero exit maps stderr into failure shape', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({ kind: 'meta', workingDirectory: '/tmp/muse-workdir' }, { spawnMuseProcess });
@@ -437,7 +355,7 @@ describe('providerTestService', () => {
     // transports (16 KiB) — a chatty child must not grow memory without
     // limit through the failure message.
     it('bounds retained probe stderr on a chatty failure', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({ kind: 'meta', workingDirectory: '/tmp/muse-workdir' }, { spawnMuseProcess });
@@ -454,7 +372,7 @@ describe('providerTestService', () => {
     // terminal followed by trailing partial JSON fails the adapter, so it
     // must fail the probe too.
     it('fails a clean exit whose stdout has trailing partial JSON after the terminal', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({ kind: 'meta', workingDirectory: '/tmp/muse-workdir' }, { spawnMuseProcess });
@@ -471,7 +389,7 @@ describe('providerTestService', () => {
     // Finding #5 (FR-4 doctrine): process exit alone is not success — a
     // clean exit with no validated success terminal record fails the probe.
     it('fails a clean exit that produced no terminal record', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({ kind: 'meta', workingDirectory: '/tmp/muse-workdir' }, { spawnMuseProcess });
@@ -484,7 +402,7 @@ describe('providerTestService', () => {
     });
 
     it('succeeds on a clean exit with a validated completed terminal', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({
@@ -505,7 +423,7 @@ describe('providerTestService', () => {
     });
 
     it('ENOENT maps to install-help failure message', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       const spawnMuseProcess = vi.fn(() => child);
 
       const promise = testProviderConnection({ kind: 'meta', workingDirectory: '/tmp/muse-workdir' }, { spawnMuseProcess });
@@ -521,7 +439,7 @@ describe('providerTestService', () => {
     // Round-3 finding #10: a timed-out `muse exec` must die as a group —
     // killing only the direct child can strand grandchildren.
     it('kills a timed-out probe as a process group when a pid is available', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       child.pid = 424242;
       const spawnMuseProcess = vi.fn(() => child);
       const killProcessGroup = vi.fn();
@@ -538,7 +456,7 @@ describe('providerTestService', () => {
     });
 
     it('falls back to child.kill when the group kill throws', async () => {
-      const child = createMockGeminiChild();
+      const child = createMockProbeChild();
       child.pid = 424243;
       const spawnMuseProcess = vi.fn(() => child);
       const killProcessGroup = vi.fn(() => { throw new Error('ESRCH'); });
@@ -558,7 +476,7 @@ describe('providerTestService', () => {
     it('escalates a wedged probe child to SIGKILL after the grace period', async () => {
       vi.useFakeTimers();
       try {
-        const child = createMockGeminiChild();
+        const child = createMockProbeChild();
         child.pid = 424242;
         const spawnMuseProcess = vi.fn(() => child);
         const killProcessGroup = vi.fn();

@@ -3,7 +3,7 @@ import { WS_MESSAGE_TYPES } from '@circuschief/shared';
 import { ProviderAllowanceService } from './ProviderAllowanceService.js';
 
 const enabled = { id: 'openai-default', name: 'OpenAI', kind: 'openai', enabled: true };
-const disabled = { id: 'google-default', name: 'Google', kind: 'google', enabled: false };
+const disabled = { id: 'meta-default', name: 'Meta', kind: 'meta', enabled: false };
 
 describe('ProviderAllowanceService', () => {
   it('returns an explicit unknown snapshot for every enabled provider', () => {
@@ -480,18 +480,18 @@ describe('ProviderAllowanceService', () => {
     });
 
     it('still returns a stored snapshot for a disabled provider', () => {
-      const google = { id: 'google-default', name: 'Google', kind: 'google', enabled: true };
-      const service = new ProviderAllowanceService({ providerRepository: { getAll: () => [google] } });
+      const meta = { id: 'meta-default', name: 'Meta', kind: 'meta', enabled: true };
+      const service = new ProviderAllowanceService({ providerRepository: { getAll: () => [meta] } });
       const stored = service.observe({
-        providerId: google.id, providerName: google.name, providerKind: google.kind,
+        providerId: meta.id, providerName: meta.name, providerKind: meta.kind,
         status: 'available', source: 'provider', updatedAt: 1, staleAt: null, unavailableReason: null,
         allowances: [{ key: 'requests', label: 'Requests', remaining: 75, limit: 100, remainingPercent: 75, unit: 'requests', resetsAt: null }],
       });
       // Provider is now disabled: the list prunes it, but the read-only
       // getter still serves the stored snapshot.
-      service.providerRepository = { getAll: () => [{ ...google, enabled: false }] };
+      service.providerRepository = { getAll: () => [{ ...meta, enabled: false }] };
 
-      expect(service.getSnapshot(google.id)).toEqual(stored);
+      expect(service.getSnapshot(meta.id)).toEqual(stored);
     });
   });
 });

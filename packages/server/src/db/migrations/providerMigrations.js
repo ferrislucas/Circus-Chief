@@ -4,7 +4,6 @@ import {
   dedupeActiveProviderModelIdentities,
   disableOlderLifecycleModelsOnce,
   seedBuiltInFable5,
-  seedBuiltInGoogleProvider,
   seedBuiltInMetaProvider,
   seedBuiltInXaiProvider,
   seedBuiltInOpenAIProvider,
@@ -161,7 +160,7 @@ export const providerMigrations = [
   },
   {
     name: 'providers-seed-built-in-google',
-    up(db) { seedBuiltInGoogleProvider(db); },
+    up() { /* Historical migration retained as a no-op. */ },
   },
   {
     name: 'providers-widen-kind-check-meta',
@@ -198,22 +197,7 @@ export const providerMigrations = [
   },
   {
     name: 'providers-update-gemini-flash-lite-model',
-    up(db) {
-      // The preview model 'gemini-2.5-flash-lite-preview-06-17' has been
-      // removed by Google. Update to the stable GA model ID.
-      db.prepare(
-        `UPDATE provider_models
-         SET model_id = ?, description = ?
-         WHERE id = ? AND provider_id = ?`
-      ).run('gemini-2.5-flash-lite', 'Lightweight & cost-efficient', 'google-gemini-2-5-flash-lite', 'google-default');
-
-      // Also update any sessions that were using the old model ID
-      db.prepare(
-        `UPDATE sessions
-         SET model = ?
-         WHERE model = ?`
-      ).run('gemini-2.5-flash-lite', 'gemini-2.5-flash-lite-preview-06-17');
-    },
+    up() { /* Historical migration retained as a no-op. */ },
   },
   {
     name: 'providers-backfill-built-in-openai-attribution',

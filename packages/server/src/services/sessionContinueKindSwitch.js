@@ -20,7 +20,7 @@ import {
  *
  * This is the decision the live continue path runs. The dead
  * `prepareContinueTurn` resolver is not this function and does not implement
- * tier or Gemini policy.
+ * tier policy.
  *
  * @param {Object} args
  * @param {Object} args.session

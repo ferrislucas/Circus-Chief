@@ -55,13 +55,13 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
   let tempDir;
   let openaiProvider;
   let anthropicProvider;
-  let googleProvider;
+  let secondaryProvider;
   let xaiProvider;
 
   const GPT_MODEL = 'gpt-branch-guard';
   const GPT_MODEL_2 = 'gpt-branch-guard-2';
   const CLAUDE_MODEL = 'claude-branch-guard';
-  const GEMINI_MODEL = 'gemini-branch-guard';
+  const SECONDARY_MODEL = 'secondary-branch-guard';
   const GROK_MODEL = 'grok-branch-guard';
 
   function stubAgent() {
@@ -121,10 +121,10 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
     });
     modelProviders.addModel(anthropicProvider.id, { modelId: CLAUDE_MODEL, displayName: 'Claude Branch', tier: 'opus' });
 
-    googleProvider = modelProviders.create({
-      name: 'Google Branch Guard', baseUrl: 'https://generativelanguage.branch', authToken: 'key-g-branch', kind: 'google',
+    secondaryProvider = modelProviders.create({
+      name: 'Meta Branch Guard', baseUrl: 'https://provider.branch', authToken: 'key-g-branch', kind: 'meta',
     });
-    modelProviders.addModel(googleProvider.id, { modelId: GEMINI_MODEL, displayName: 'Gemini Branch', tier: 'custom' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: SECONDARY_MODEL, displayName: 'Muse Branch', tier: 'custom' });
 
     xaiProvider = modelProviders.create({
       name: 'xAI Branch Guard', baseUrl: null, authToken: null, kind: 'xai',
@@ -141,7 +141,7 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
     }
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
+    try { modelProviders.delete(secondaryProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(xaiProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
     if (tempDir && existsSync(tempDir)) rmSync(tempDir, { recursive: true, force: true });
@@ -179,23 +179,23 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
     expect(activeSessions.has(session.id)).toBe(false);
   });
 
-  it('interactive gemini retargets the existing-message path and clears resume', async () => {
+  it('interactive secondary retargets the existing-message path and clears resume', async () => {
     const session = createStartedSession({
-      name: 'Codex Started Gemini Interactive', model: GPT_MODEL, providerId: openaiProvider.id, expectedAgentType: 'codex',
+      name: 'Codex Started Muse Interactive', model: GPT_MODEL, providerId: openaiProvider.id, expectedAgentType: 'codex',
     });
     const conversationId = activeConversationId(session.id);
     conversations.update(conversationId, { claudeSessionId: 'codex-thread' });
 
     await continueSessionWithExistingMessage(session.id, conversationId, tempDir, {
-      model: GEMINI_MODEL, interactive: true,
+      model: SECONDARY_MODEL, interactive: true,
     });
 
     const row = sessions.getById(session.id);
-    expect(row.agentType).toBe('gemini');
-    expect(row.model).toBe(GEMINI_MODEL);
+    expect(row.agentType).toBe('muse');
+    expect(row.model).toBe(SECONDARY_MODEL);
     expect(conversations.getById(conversationId).claudeSessionId).toBeNull();
     expect(mockCreateAgentForSession).toHaveBeenCalled();
-    expect(mockCreateAgentForSession.mock.calls[0][0]).toBe('gemini');
+    expect(mockCreateAgentForSession.mock.calls[0][0]).toBe('muse');
   });
 
   it('non-interactive tier ref still throws and mutates nothing', async () => {
@@ -220,14 +220,14 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
     }
   });
 
-  it('codex session + gemini model → CROSS_KIND_MODEL_SWITCH, zero mutation, no adapter turn', async () => {
+  it('codex session + secondary model → CROSS_KIND_MODEL_SWITCH, zero mutation, no adapter turn', async () => {
     const session = createStartedSession({
-      name: 'Codex Started Gemini', model: GPT_MODEL, providerId: openaiProvider.id, expectedAgentType: 'codex',
+      name: 'Codex Started Muse', model: GPT_MODEL, providerId: openaiProvider.id, expectedAgentType: 'codex',
     });
     const before = snapshotRow(session.id);
 
     await expect(
-      continueSessionWithExistingMessage(session.id, activeConversationId(session.id), tempDir, { model: GEMINI_MODEL }),
+      continueSessionWithExistingMessage(session.id, activeConversationId(session.id), tempDir, { model: SECONDARY_MODEL }),
     ).rejects.toMatchObject({ code: 'CROSS_KIND_MODEL_SWITCH' });
 
     expect(snapshotRow(session.id)).toEqual(before);
@@ -236,9 +236,9 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
     expect(activeSessions.has(session.id)).toBe(false);
   });
 
-  it('gemini session + codex model → CROSS_KIND_MODEL_SWITCH, zero mutation, no adapter turn', async () => {
+  it('secondary session + codex model → CROSS_KIND_MODEL_SWITCH, zero mutation, no adapter turn', async () => {
     const session = createStartedSession({
-      name: 'Gemini Started', model: GEMINI_MODEL, providerId: googleProvider.id, expectedAgentType: 'gemini',
+      name: 'Muse Started', model: SECONDARY_MODEL, providerId: secondaryProvider.id, expectedAgentType: 'muse',
     });
     const before = snapshotRow(session.id);
 
@@ -340,17 +340,17 @@ describe('branch-continue cross-kind guard (Fix #4)', () => {
 
   it('uses the explicit owner of a duplicate model for admission', async () => {
     modelProviders.addModel(xaiProvider.id, { modelId: 'shared-branch', displayName: 'Shared Grok' });
-    modelProviders.addModel(googleProvider.id, { modelId: 'shared-branch', displayName: 'Shared Gemini' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: 'shared-branch', displayName: 'Shared Muse' });
     const session = createStartedSession({ name: 'Grok duplicate', model: GROK_MODEL, providerId: xaiProvider.id, expectedAgentType: 'grok-build' });
     const before = sessions.getById(session.id);
-    await expect(continueSessionWithExistingMessage(session.id, activeConversationId(session.id), tempDir, { model: 'shared-branch', providerId: googleProvider.id }))
+    await expect(continueSessionWithExistingMessage(session.id, activeConversationId(session.id), tempDir, { model: 'shared-branch', providerId: secondaryProvider.id }))
       .rejects.toMatchObject({ code: 'CROSS_KIND_MODEL_SWITCH' });
     expect(sessions.getById(session.id)).toEqual(before);
     expect(mockCreateAgentForSession).not.toHaveBeenCalled();
   });
 
   it('accepts an explicit Grok owner when another kind owns the duplicate first', async () => {
-    modelProviders.addModel(googleProvider.id, { modelId: 'shared-reverse', displayName: 'Shared Gemini' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: 'shared-reverse', displayName: 'Shared Muse' });
     modelProviders.addModel(xaiProvider.id, { modelId: 'shared-reverse', displayName: 'Shared Grok' });
     const session = createStartedSession({ name: 'Grok duplicate allowed', model: GROK_MODEL, providerId: xaiProvider.id, expectedAgentType: 'grok-build' });
     await continueSessionWithExistingMessage(session.id, activeConversationId(session.id), tempDir, { model: 'shared-reverse', providerId: xaiProvider.id });

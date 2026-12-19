@@ -39,9 +39,7 @@ describe('sessionAgentGuard', () => {
       expect(Object.isFrozen(AGENT_TYPE_LABELS)).toBe(true);
     });
 
-    it('includes a label for gemini', () => {
-      expect(AGENT_TYPE_LABELS.gemini).toBe('Gemini');
-    });
+
 
     it('includes a label for muse', () => {
       expect(AGENT_TYPE_LABELS.muse).toBe('Muse');
@@ -510,11 +508,9 @@ describe('deriveAgentTypeUpdate', () => {
   let session;
   let anthropicProvider;
   let openaiProvider;
-  let googleProvider;
 
   const CLAUDE_MODEL = 'claude-derive-test';
   const GPT_MODEL = 'gpt-derive-test';
-  const GEMINI_MODEL = 'gemini-derive-test';
 
   beforeEach(() => {
     project = projects.create('Derive Test Project', '/tmp/derive-test');
@@ -543,17 +539,7 @@ describe('deriveAgentTypeUpdate', () => {
       tier: 'custom',
     });
 
-    googleProvider = modelProviders.create({
-      name: 'Google Derive Test',
-      baseUrl: 'https://generativelanguage.googleapis.com',
-      authToken: 'key-g',
-      kind: 'google',
-    });
-    modelProviders.addModel(googleProvider.id, {
-      modelId: GEMINI_MODEL,
-      displayName: 'Gemini Derive',
-      tier: 'custom',
-    });
+
 
     // Create a waiting Codex session (no assistant messages)
     session = sessions.create(project.id, 'Derive Session', 'test prompt', {
@@ -566,7 +552,6 @@ describe('deriveAgentTypeUpdate', () => {
   afterEach(() => {
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
   });
 
@@ -576,11 +561,7 @@ describe('deriveAgentTypeUpdate', () => {
     expect(update.agentType).toBe('claude-code');
   });
 
-  it('returns agentType update when switching to gemini (draft)', () => {
-    const freshSession = sessions.getById(session.id);
-    const update = deriveAgentTypeUpdate(freshSession, session.id, GEMINI_MODEL);
-    expect(update.agentType).toBe('gemini');
-  });
+
 
   it('returns {} for same-kind model change (no agentType flip needed)', () => {
     // Create a Claude waiting session
@@ -624,7 +605,6 @@ describe('deriveAgentTypeUpdate', () => {
 
   describe('tier-aware (Work Item 2)', () => {
     let codexFirstTier;
-    let geminiFirstTier;
     let emptyTier;
 
     beforeEach(() => {
@@ -632,16 +612,12 @@ describe('deriveAgentTypeUpdate', () => {
         name: 'Derive Test Codex-first Tier',
         members: [{ providerId: openaiProvider.id, modelId: GPT_MODEL, position: 0 }],
       });
-      geminiFirstTier = modelTiers.create({
-        name: 'Derive Test Gemini-first Tier',
-        members: [{ providerId: googleProvider.id, modelId: GEMINI_MODEL, position: 0 }],
-      });
+
       emptyTier = modelTiers.create({ name: 'Derive Test Empty Tier', members: [] });
     });
 
     afterEach(() => {
       try { modelTiers.delete(codexFirstTier.id); } catch { /* noop */ }
-      try { modelTiers.delete(geminiFirstTier.id); } catch { /* noop */ }
       try { modelTiers.delete(emptyTier.id); } catch { /* noop */ }
     });
 
@@ -656,15 +632,11 @@ describe('deriveAgentTypeUpdate', () => {
       expect(update.agentType).toBe('codex');
     });
 
-    it('derives gemini for a draft session bound to a Gemini-first tier', () => {
-      const freshSession = sessions.getById(session.id);
-      const update = deriveAgentTypeUpdate(freshSession, session.id, buildTierRef(geminiFirstTier.id));
-      expect(update.agentType).toBe('gemini');
-    });
+
 
     it('never auto-sets providerId for a tier binding, even when the caller omits providerId', () => {
       const freshSession = sessions.getById(session.id);
-      const update = deriveAgentTypeUpdate(freshSession, session.id, buildTierRef(geminiFirstTier.id));
+      const update = deriveAgentTypeUpdate(freshSession, session.id, buildTierRef(codexFirstTier.id));
       expect(update.providerId).toBeUndefined();
     });
 

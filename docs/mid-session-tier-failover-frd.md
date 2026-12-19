@@ -1,6 +1,6 @@
 # FRD: Mid-Session Automatic Tier Failover
 
-Status: Draft — 2026-10-18
+Status: Historical draft — 2026-10-18. Gemini references below are superseded by the provider removal; the supported switch kinds are defined by `IN_SCOPE_SWITCH_KINDS`.
 Scope: tier-bound sessions (`session.model = tier::<id>`) whose active member hits quota/capacity exhaustion mid-conversation.
 
 ## 1. Problem

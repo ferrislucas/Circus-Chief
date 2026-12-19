@@ -137,28 +137,6 @@ export function getSandboxModeForSession(mode) {
 }
 
 /**
- * Map session mode to Gemini CLI --approval-mode.
- *
- *   plan     -> plan
- *   standard -> auto_edit
- *   yolo     -> yolo
- *
- * @param {string} mode - Session mode ('plan', 'standard', 'yolo')
- * @returns {string} Gemini CLI approval mode
- */
-export function getGeminiApprovalModeForSession(mode) {
-  switch (mode) {
-    case 'plan':
-      return 'plan';
-    case 'yolo':
-      return 'yolo';
-    case 'standard':
-    default:
-      return 'auto_edit';
-  }
-}
-
-/**
  * Map session mode to the Muse approval posture.
  *
  * Delegates to the shared `museApprovalPolicy.js` table so the server

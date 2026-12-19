@@ -13,7 +13,6 @@ import { isTierRef, parseTierRef } from '@circuschief/shared';
 import { modelTiers } from '../database.js';
 import { SummaryTierExhaustedError } from './summaryTierExhaustedError.js';
 import { createTierCooldownUnavailableError } from './tierCooldownUnavailableError.js';
-import { googleSummarySchema } from './googleSummarySchema.js';
 
 export { SummaryTierExhaustedError, SESSION_SUMMARY_SCHEMA };
 
@@ -60,12 +59,10 @@ function dispatchSummaryResolution(resolution, { prompt, recentMessages, session
   if (resolution.kind === 'openai') {
     return callOpenAISummaryModel(prompt, resolution, options);
   }
-  if (resolution.kind === 'google') {
-    return callGoogleSummaryModel(prompt, resolution, options);
-  }
   if (resolution.kind === 'xai') {
     return callGrokSummaryModel(prompt, resolution, options);
   }
+  if (resolution.kind !== 'anthropic') throw new Error(`Unsupported provider kind: ${resolution.kind}`);
   return callAnthropicSummaryModel({ prompt, recentMessages, sessionStatus, resolution, options });
 }
 
@@ -250,56 +247,6 @@ async function callOpenAISummaryModel(prompt, resolution, options) {
     }
     throw error;
   }
-}
-
-async function callGoogleSummaryModel(prompt, resolution, options) {
-  const { logMeta = null, systemPrompt = null, jsonSchema = null } = options || {};
-  const schema = jsonSchema || SESSION_SUMMARY_SCHEMA;
-  const provider = resolution.provider;
-  const apiKey = provider?.authToken || process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error(`Google summary provider ${resolution.providerId} has no API key`);
-
-  const callId = startOpenAISummaryLog(logMeta, resolution, prompt.length, 'google-generate-content');
-  try {
-    const response = await fetch(googleSummaryEndpoint(resolution.model), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(googleSummaryRequest(prompt, systemPrompt, schema)),
-      ...(provider?.apiTimeoutMs ? { signal: AbortSignal.timeout(provider.apiTimeoutMs) } : {}),
-    });
-    const content = await parseGoogleSummaryResponse(response);
-    if (callId) agentCallLogger.completeCall(callId, { success: true });
-    return content;
-  } catch (error) {
-    if (callId) agentCallLogger.completeCall(callId, { success: false, error });
-    throw error;
-  }
-}
-
-function googleSummaryEndpoint(model) {
-  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-}
-
-function googleSummaryRequest(prompt, systemPrompt, schema) {
-  return {
-    ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: googleSummarySchema(schema) },
-  };
-}
-
-async function parseGoogleSummaryResponse(response) {
-  const payload = await response.json();
-  if (!response.ok) {
-    const error = new Error(payload?.error?.message || `Google summary request failed (${response.status})`);
-    error.status = response.status;
-    throw error;
-  }
-  const content = payload?.candidates?.[0]?.content?.parts
-    ?.map((part) => part?.text || '')
-    .join('') || '';
-  if (!content) throw new Error('Google summary response contained no text');
-  return content;
 }
 
 function createOpenAIClient(provider) {

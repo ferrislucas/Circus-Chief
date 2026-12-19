@@ -132,32 +132,6 @@ describe('Settings API', { timeout: 30_000 }, () => {
       });
     });
 
-    // NOTE (origin/main merge): main rejected the google kind here via
-    // SUPPORTED_SUMMARY_PROVIDER_KINDS, but the merged branch executes google
-    // summaries end-to-end (summaryModelClient google dispatch +
-    // summaryModelResolver google resolution, both pinned by their own
-    // suites). The kind blocklist is therefore stale and stays dropped; the
-    // ownership/enabled validation above remains the gate.
-    it('accepts a google provider that owns the summary model', async () => {
-      const provider = modelProviders.getById('google-default');
-      const model = provider.models[0].modelId;
-
-      const res = await request(app)
-        .put('/api/settings/summary')
-        .send({
-          disableSessionSummaries: false,
-          sessionTitlePrompt: '',
-          summaryModel: model,
-          summaryProviderId: provider.id,
-        });
-
-      expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({
-        summaryModel: model,
-        summaryProviderId: provider.id,
-      });
-    });
-
     it('rejects provider/model ownership mismatches', async () => {
       const res = await request(app)
         .put('/api/settings/summary')
@@ -341,15 +315,15 @@ describe('Settings API', { timeout: 30_000 }, () => {
       expect(res.body.error).toContain('at least one executable model');
     });
 
-    it('accepts a tier ref whose member is a Google provider kind', async () => {
-      const googleProvider = modelProviders.create({ name: 'Settings Summary Google Provider', kind: 'google' });
-      modelProviders.addModel(googleProvider.id, {
-        modelId: 'settings-summary-gemini-model',
-        displayName: 'Gemini Model',
+    it('accepts a tier ref whose member is a Meta provider kind', async () => {
+      const secondaryProvider = modelProviders.create({ name: 'Settings Summary Meta Provider', kind: 'meta' });
+      modelProviders.addModel(secondaryProvider.id, {
+        modelId: 'settings-summary-secondary-model',
+        displayName: 'Muse Model',
       });
       const tier = modelTiers.create({
-        name: 'Summary Tier Google',
-        members: [{ providerId: googleProvider.id, modelId: 'settings-summary-gemini-model', position: 0 }],
+        name: 'Summary Tier Meta',
+        members: [{ providerId: secondaryProvider.id, modelId: 'settings-summary-secondary-model', position: 0 }],
       });
       const tierRef = buildTierRef(tier.id);
 
@@ -366,19 +340,19 @@ describe('Settings API', { timeout: 30_000 }, () => {
       expect(res.body).toMatchObject({ summaryModel: tierRef, summaryProviderId: null });
     });
 
-    it('accepts a tier ref with a later Google failover member', async () => {
+    it('accepts a tier ref with a later Meta failover member', async () => {
       const anthropicProvider = modelProviders.getById('anthropic-default');
       const anthropicModel = anthropicProvider.models[0].modelId;
-      const googleProvider = modelProviders.create({ name: 'Settings Summary Google Provider 2', kind: 'google' });
-      modelProviders.addModel(googleProvider.id, {
-        modelId: 'settings-summary-gemini-model-2',
-        displayName: 'Gemini Model 2',
+      const secondaryProvider = modelProviders.create({ name: 'Settings Summary Meta Provider 2', kind: 'meta' });
+      modelProviders.addModel(secondaryProvider.id, {
+        modelId: 'settings-summary-secondary-model-2',
+        displayName: 'Muse Model 2',
       });
       const tier = modelTiers.create({
         name: 'Summary Tier Mixed',
         members: [
           { providerId: anthropicProvider.id, modelId: anthropicModel, position: 0 },
-          { providerId: googleProvider.id, modelId: 'settings-summary-gemini-model-2', position: 1 },
+          { providerId: secondaryProvider.id, modelId: 'settings-summary-secondary-model-2', position: 1 },
         ],
       });
       const tierRef = buildTierRef(tier.id);

@@ -56,9 +56,6 @@
               <option value="openai">
                 OpenAI / Codex
               </option>
-              <option value="google">
-                Google (Gemini CLI)
-              </option>
             </select>
             <p
               v-if="isEditing"
@@ -357,17 +354,14 @@ const showConnectionFields = computed(() => !isBuiltInManage.value);
 
 const baseUrlEnvName = computed(() => {
   if (form.value.kind === 'openai') return 'OPENAI_BASE_URL';
-  if (form.value.kind === 'google') return 'Not used by Gemini CLI';
   return 'ANTHROPIC_BASE_URL';
 });
 const authTokenEnvName = computed(() => {
   if (form.value.kind === 'openai') return 'OPENAI_API_KEY';
-  if (form.value.kind === 'google') return 'GEMINI_API_KEY';
   return 'ANTHROPIC_AUTH_TOKEN';
 });
 const baseUrlPlaceholder = computed(() => {
   if (form.value.kind === 'openai') return 'https://api.openai.com/v1';
-  if (form.value.kind === 'google') return 'Leave blank \u2014 Gemini CLI uses its own endpoint';
   return 'https://bedrock-runtime.us-east-1.amazonaws.com';
 });
 
