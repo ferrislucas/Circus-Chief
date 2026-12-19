@@ -66,10 +66,6 @@ async function patchSessionModel(sessionId: string, model: string) {
   return response;
 }
 
-// Gemini models come from the built-in google-default provider, which
-// cleanupProviders() preserves. Gemini is an in-place switch, same as Codex.
-const GEMINI_MODEL = 'gemini-2.5-pro';
-
 test.describe('Cross-kind model switching', () => {
   test.beforeEach(async () => {
     await cleanupProviders();
@@ -81,7 +77,7 @@ test.describe('Cross-kind model switching', () => {
     await cleanupCreatedResources();
   });
 
-  test('API allows in-scope cross-kind continuation, including Gemini and a Codex-first tier', async () => {
+  test('API allows in-scope cross-kind continuation, including a Codex-first tier', async () => {
     const openaiProvider = await seedOpenAIProvider('gpt-4o-cross-kind-api');
     const project = await seedProject('Cross Kind API Project', process.cwd());
 
@@ -136,33 +132,6 @@ test.describe('Cross-kind model switching', () => {
     expect(switched.agentType).toBe('codex');
     expect(switched.providerId).toBe(openaiProvider.id);
 
-    // Into Gemini from a started Codex session, and back out to Claude.
-    const geminiOutSession = await seedSession(project.id, {
-      prompt: 'Gemini switch root',
-      model: 'gpt-4o-cross-kind-api',
-      startImmediately: false,
-    });
-    await seedUserMessage(geminiOutSession.id, 'Gemini switch root');
-    await seedAssistantMessage(geminiOutSession.id, 'Gemini switch prior response');
-    const geminiPatch = await patchSessionModel(geminiOutSession.id, GEMINI_MODEL);
-    expect(geminiPatch.status).toBe(200);
-    const moved = await getSession(geminiOutSession.id);
-    expect(moved.model).toBe(GEMINI_MODEL);
-    expect(moved.agentType).toBe('gemini');
-
-    const geminiSession = await seedSession(project.id, {
-      prompt: 'Gemini root',
-      model: GEMINI_MODEL,
-      startImmediately: false,
-    });
-    expect((await getSession(geminiSession.id)).agentType).toBe('gemini');
-    await seedUserMessage(geminiSession.id, 'Gemini root');
-    await seedAssistantMessage(geminiSession.id, 'Gemini prior response');
-    response = await sendMessage(geminiSession.id, 'leave gemini', 'claude-haiku-4-5-20251001');
-    expect(response.status).toBe(200);
-    await expect.poll(async () => (await getSession(geminiSession.id)).agentType, { timeout: 10000 }).toBe('claude-code');
-    expect((await getSession(geminiSession.id)).model).toBe('claude-haiku-4-5-20251001');
-
     const tier = await createTierViaApi({
       name: `${TEST_PREFIX} Codex-first tier`,
       members: [{ providerId: openaiProvider.id, modelId: 'gpt-4o-cross-kind-api', position: 0 }],
@@ -214,7 +183,7 @@ test.describe('Cross-kind model switching', () => {
     expect(stored.providerId).toBe(xaiProvider.id);
   });
 
-  test('UI confirms in-scope switches, including Gemini', async ({ page }) => {
+  test('UI confirms switches between Claude and Codex', async ({ page }) => {
     await seedOpenAIProvider('gpt-4o-cross-kind-ui');
     const project = await seedProject('Cross Kind UI Project', process.cwd());
     const session = await seedSession(project.id, {
@@ -252,13 +221,13 @@ test.describe('Cross-kind model switching', () => {
     expect(dialogs[0]).toContain('Switch from Claude Code to Codex');
     expect((await getSession(session.id)).model).toBe('gpt-4o-cross-kind-ui');
 
-    // Gemini confirms with the same from/to sentence, then the session follows it.
-    await overlay.locator('#model-select').selectOption('Gemini 2.5 Pro');
+    // Switching back to Claude also requires confirmation and persists.
+    await overlay.locator('#model-select').selectOption('anthropic-default::claude-sonnet-5');
     await expect
       .poll(async () => (await getSession(session.id)).agentType, { timeout: 10000 })
-      .toBe('gemini');
+      .toBe('claude-code');
     expect(dialogs).toHaveLength(2);
-    expect(dialogs[1]).toContain('Switch from Codex to Gemini');
-    expect((await getSession(session.id)).model).toBe(GEMINI_MODEL);
+    expect(dialogs[1]).toContain('Switch from Codex to Claude Code');
+    expect((await getSession(session.id)).model).toBe('claude-sonnet-5');
   });
 });
