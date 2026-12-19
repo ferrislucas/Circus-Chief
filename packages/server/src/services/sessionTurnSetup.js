@@ -174,7 +174,7 @@ function buildContinueModelAndEnv(session, sessionId, model, { interactive = fal
  * kind, both kinds are in scope (claude-code ↔ codex ↔ muse ↔ grok-build),
  * and the turn is interactive. A turn with no override is never a switch —
  * even when the stored model id has gone stale and falls back to
- * 'claude-code' resolution. Anything else (same kind, gemini,
+ * 'claude-code' resolution. Anything else (same kind,
  * non-interactive) is not a switch.
  * @returns {{ kindChanged: boolean, newAgentType: string }}
  */

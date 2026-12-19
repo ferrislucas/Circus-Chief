@@ -69,13 +69,13 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
   let openaiProvider;
   let anthropicProvider;
   let metaProvider;
-  let googleProvider;
+  let secondaryProvider;
   let xaiProvider;
 
   const GPT_MODEL = 'gpt-patch-resume-test';
   const CLAUDE_MODEL = 'claude-patch-resume-test';
   const MUSE_MODEL = 'muse-patch-resume-test';
-  const GEMINI_MODEL = 'gemini-patch-resume-test';
+  const SECONDARY_MODEL = 'secondary-patch-resume-test';
   const GROK_MODEL = 'grok-patch-resume-test';
 
   /** Stub adapter mirroring the real kind's resume/context capabilities. */
@@ -203,10 +203,10 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
     });
     modelProviders.addModel(metaProvider.id, { modelId: MUSE_MODEL, displayName: 'Muse Patch Resume', tier: 'custom' });
 
-    googleProvider = modelProviders.create({
-      name: 'Google Patch Resume', baseUrl: 'https://generativelanguage.patch-resume', authToken: 'key-g', kind: 'google',
+    secondaryProvider = modelProviders.create({
+      name: 'Meta Patch Resume', baseUrl: 'https://provider.patch-resume', authToken: 'key-g', kind: 'meta',
     });
-    modelProviders.addModel(googleProvider.id, { modelId: GEMINI_MODEL, displayName: 'Gemini Patch Resume', tier: 'custom' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: SECONDARY_MODEL, displayName: 'Muse Patch Resume', tier: 'custom' });
 
     xaiProvider = modelProviders.create({
       name: 'xAI Patch Resume', baseUrl: null, authToken: null, kind: 'xai',
@@ -218,7 +218,7 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(metaProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
+    try { modelProviders.delete(secondaryProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(xaiProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
     if (tempDir && existsSync(tempDir)) rmSync(tempDir, { recursive: true, force: true });
@@ -413,19 +413,19 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
     activeSessions.clear();
   });
 
-  it('gemini cross-kind PATCH re-derives agentType and clears every resume pointer', async () => {
+  it('secondary cross-kind PATCH re-derives agentType and clears every resume pointer', async () => {
     const session = createStartedSessionWithResume({
-      name: 'Claude Started Gemini', model: CLAUDE_MODEL, providerId: anthropicProvider.id,
+      name: 'Claude Started Muse', model: CLAUDE_MODEL, providerId: anthropicProvider.id,
     });
 
     await request(app)
       .patch(`/api/sessions/${session.id}`)
-      .send({ model: GEMINI_MODEL, providerId: googleProvider.id })
+      .send({ model: SECONDARY_MODEL, providerId: secondaryProvider.id })
       .expect(200);
 
     const updated = sessions.getById(session.id);
-    expect(updated.model).toBe(GEMINI_MODEL);
-    expect(updated.agentType).toBe('gemini');
+    expect(updated.model).toBe(SECONDARY_MODEL);
+    expect(updated.agentType).toBe('muse');
     expect(resumePointers(session.id)).toEqual([null]);
   });
 

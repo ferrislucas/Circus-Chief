@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 /**
  * Agent-type-specific JSONL event writers for the E2E scripted spawn-capture
  * seam (see e2eSpawnCapture.js). Each writer emits the same wire protocol the
- * real Claude Code / Codex / Gemini CLIs use on stdout.
+ * real Claude Code / Codex CLIs use on stdout.
  */
 
 export function writeJsonLine(stream, value) {
@@ -29,23 +29,7 @@ export function writeCapturedAgentEvents(agentType, stdout, threadId = randomUUI
     return;
   }
 
-  if (agentType === 'gemini') {
-    // Gemini CLI stream-json format: init → message → result
-    writeJsonLine(stdout, {
-      type: 'init',
-      session_id: `e2e-gemini-${Date.now()}`,
-    });
-    writeJsonLine(stdout, {
-      type: 'message',
-      role: 'assistant',
-      content: 'E2E spawn capture response.',
-    });
-    writeJsonLine(stdout, {
-      type: 'result',
-      stats: { input_tokens: 0, output_tokens: 0 },
-    });
-    return;
-  }
+
 
   writeJsonLine(stdout, {
     type: 'system',
@@ -82,15 +66,7 @@ export function writePartialAgentOutput(agentType, stdout, threadId = randomUUID
     return;
   }
 
-  if (agentType === 'gemini') {
-    writeJsonLine(stdout, { type: 'init', session_id: `e2e-gemini-${Date.now()}` });
-    writeJsonLine(stdout, {
-      type: 'message',
-      role: 'assistant',
-      content: 'E2E spawn capture partial response before failure.',
-    });
-    return;
-  }
+
 
   writeJsonLine(stdout, { type: 'system', subtype: 'init', session_id: `e2e-claude-${Date.now()}` });
   writeJsonLine(stdout, {

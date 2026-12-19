@@ -17,13 +17,13 @@ import {
  * until the GREEN step implements it.
  */
 describe('crossKindSwitch picker helper', () => {
-  it('scopes confirmation to claude-code, codex, muse, grok-build, and gemini', () => {
-    expect([...IN_SCOPE_SWITCH_KINDS].sort()).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse']);
+  it('scopes confirmation to claude-code, codex, muse, and grok-build', () => {
+    expect([...IN_SCOPE_SWITCH_KINDS].sort()).toEqual(['claude-code', 'codex', 'grok-build', 'muse']);
   });
 
   it('maps provider kinds to agent types (unknown kinds stay Claude Code)', () => {
     expect(agentTypeForKind('openai')).toBe('codex');
-    expect(agentTypeForKind('google')).toBe('gemini');
+    expect(agentTypeForKind('google')).toBe('claude-code');
     expect(agentTypeForKind('meta')).toBe('muse');
     expect(agentTypeForKind('xai')).toBe('grok-build');
     expect(agentTypeForKind('anthropic')).toBe('claude-code');
@@ -61,7 +61,6 @@ describe('crossKindSwitch picker helper', () => {
   it('labels agent types for the confirmation copy', () => {
     expect(agentLabelForType('claude-code')).toBe('Claude Code');
     expect(agentLabelForType('codex')).toBe('Codex');
-    expect(agentLabelForType('gemini')).toBe('Gemini');
     expect(agentLabelForType('muse')).toBe('Muse');
     expect(agentLabelForType('grok-build')).toBe('Grok Build');
   });
@@ -115,27 +114,9 @@ describe('crossKindSwitch picker helper', () => {
     expect(planModelSwitch({ fromAgentType: 'codex', toAgentType: 'claude-code', isStarted: false })).toBeNull();
   });
 
-  it('gemini switches confirm with the Gemini label', () => {
-    expect(planModelSwitch({ fromAgentType: 'claude-code', toAgentType: 'gemini', isStarted: true })).toEqual({
-      action: 'confirm',
-      copy: 'Switch from Claude Code to Gemini? Native context is cleared; full text history is passed to the new provider.',
-    });
-    expect(planModelSwitch({ fromAgentType: 'gemini', toAgentType: 'claude-code', isStarted: true })).toEqual({
-      action: 'confirm',
-      copy: 'Switch from Gemini to Claude Code? Native context is cleared; full text history is passed to the new provider.',
-    });
-  });
 
-  it('grok-build ↔ gemini confirms with both labels', () => {
-    expect(planModelSwitch({ fromAgentType: 'grok-build', toAgentType: 'gemini', isStarted: true })).toEqual({
-      action: 'confirm',
-      copy: 'Switch from Grok Build to Gemini? Native context is cleared; full text history is passed to the new provider.',
-    });
-    expect(planModelSwitch({ fromAgentType: 'gemini', toAgentType: 'grok-build', isStarted: true })).toEqual({
-      action: 'confirm',
-      copy: 'Switch from Gemini to Grok Build? Native context is cleared; full text history is passed to the new provider.',
-    });
-  });
+
+
 
   it('a Codex-first tier confirms Claude Code → Codex', () => {
     const providers = [
@@ -320,20 +301,20 @@ describe('persistModelSelectionWithConfirm', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('4xx refusal surfaces the backend copy and reverts (gemini 400 shape)', async () => {
+  it('4xx refusal surfaces the backend copy and reverts (400 shape)', async () => {
     const err = Object.assign(
-      new Error('Cannot switch agent kind mid-session (Claude Code → Gemini)'),
+      new Error('Cannot switch agent kind mid-session (Claude Code → Muse)'),
       { status: 400 },
     );
     const { confirmFn, onError, revertFn } = fns();
     const result = await persistModelSelectionWithConfirm({
       ...base,
-      fromAgentType: 'claude-code', toAgentType: 'gemini',
+      fromAgentType: 'claude-code', toAgentType: 'muse',
       confirmFn, persistFn: vi.fn().mockRejectedValue(err), onError, revertFn,
     });
     expect(result).toBe('failed');
     expect(confirmFn).toHaveBeenCalledWith(
-      'Switch from Claude Code to Gemini? Native context is cleared; full text history is passed to the new provider.',
+      'Switch from Claude Code to Muse? Native context is cleared; full text history is passed to the new provider.',
     );
     expect(onError).toHaveBeenCalledWith(err);
     expect(revertFn).toHaveBeenCalledWith('claude-x', 'a');
@@ -444,13 +425,13 @@ describe('persistModelSelectionWithConfirm', () => {
 
   it('fresh (non-stale) 4xx still reverts when it is the latest change', async () => {
     const err400 = Object.assign(
-      new Error('Cannot switch agent kind mid-session (Claude Code → Gemini)'),
+      new Error('Cannot switch agent kind mid-session (Claude Code → Muse)'),
       { status: 400 },
     );
     const { confirmFn, onError, revertFn } = fns();
     const result = await persistModelSelectionWithConfirm({
       ...base,
-      fromAgentType: 'claude-code', toAgentType: 'gemini',
+      fromAgentType: 'claude-code', toAgentType: 'muse',
       confirmFn, persistFn: vi.fn().mockRejectedValue(err400), onError, revertFn,
       isCurrent: () => true,
     });

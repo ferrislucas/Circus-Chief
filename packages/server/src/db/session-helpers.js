@@ -46,7 +46,7 @@ function findFirstEnabledTierMember(tierId) {
 }
 
 /**
- * Resolve the INITIAL agent type ('claude-code', 'codex', or 'gemini') for a
+ * Resolve the INITIAL agent type (such as 'claude-code' or 'codex') for a
  * newly-created session from its model field, by looking up which provider
  * owns the model. Inlined here (rather than in sessionProvider) to avoid a
  * circular dependency: database.js (index) → SessionRepository →
@@ -64,10 +64,10 @@ function findFirstEnabledTierMember(tierId) {
  *
  * Tier-aware (Work Item 2): `modelId` may be a `tier::<id>` reference. It is
  * resolved to its first enabled member before the provider lookup, so a
- * Codex/Gemini-first tier correctly derives that kind at session-create time
+ * Codex-first tier correctly derives that kind at session-create time
  * instead of silently defaulting to 'claude-code'.
  * @param {string|null} modelId
- * @returns {'claude-code'|'codex'|'gemini'}
+ * @returns {'claude-code'|'codex'|'muse'|'grok-build'}
  */
 export function resolveInitialAgentTypeFromModel(modelId) {
   if (!modelId) return DEFAULT_AGENT_TYPE;

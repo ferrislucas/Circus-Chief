@@ -24,14 +24,12 @@ describe('tier-failover lift (§5.1)', () => {
   let project;
   let anthropicProvider;
   let openaiProvider;
-  let googleProvider;
   let xaiProvider;
   let tier;
   let tierRef;
 
   const CLAUDE_MODEL = 'claude-lift';
   const GPT_MODEL = 'gpt-lift';
-  const GEMINI_MODEL = 'gemini-lift';
   const GROK_MODEL = 'grok-lift';
 
   beforeEach(() => {
@@ -43,8 +41,7 @@ describe('tier-failover lift (§5.1)', () => {
     openaiProvider = modelProviders.create({ name: 'OpenAI Lift', kind: 'openai' });
     modelProviders.addModel(openaiProvider.id, { modelId: GPT_MODEL, displayName: 'GPT Lift' });
 
-    googleProvider = modelProviders.create({ name: 'Google Lift', kind: 'google' });
-    modelProviders.addModel(googleProvider.id, { modelId: GEMINI_MODEL, displayName: 'Gemini Lift' });
+
 
     xaiProvider = modelProviders.create({ name: 'xAI Lift', kind: 'xai' });
     modelProviders.addModel(xaiProvider.id, { modelId: GROK_MODEL, displayName: 'Grok Lift' });
@@ -63,7 +60,6 @@ describe('tier-failover lift (§5.1)', () => {
   afterEach(() => {
     clearUnhealthy(anthropicProvider.id, CLAUDE_MODEL);
     try { modelTiers.delete(tier.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(xaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
@@ -100,12 +96,7 @@ describe('tier-failover lift (§5.1)', () => {
       expect(isTierFailoverLiftable('grok-build', GPT_MODEL, openaiProvider.id)).toBe(true);
     });
 
-    it('lifts any switch involving gemini, either direction', () => {
-      expect(isTierFailoverLiftable('claude-code', GEMINI_MODEL, googleProvider.id)).toBe(true);
-      expect(isTierFailoverLiftable('gemini', GPT_MODEL, openaiProvider.id)).toBe(true);
-      expect(isTierFailoverLiftable('grok-build', GEMINI_MODEL, googleProvider.id)).toBe(true);
-      expect(isTierFailoverLiftable('gemini', GROK_MODEL, xaiProvider.id)).toBe(true);
-    });
+
 
     it('rejects tier-ref candidates', () => {
       expect(isTierFailoverLiftable('claude-code', tierRef, null)).toBe(false);
@@ -170,32 +161,7 @@ describe('tier-failover lift (§5.1)', () => {
         .toBe('CROSS_KIND_MODEL_SWITCH');
     });
 
-    it('lifts a cooled-snapshot advance onto a Gemini member', () => {
-      const geminiTier = modelTiers.create({
-        name: 'Gemini Lift Tier',
-        members: [
-          { providerId: anthropicProvider.id, modelId: CLAUDE_MODEL, position: 0 },
-          { providerId: googleProvider.id, modelId: GEMINI_MODEL, position: 1 },
-        ],
-      });
-      try {
-        const row = sessions.create(project.id, 'Gemini Lift Session', 'prompt');
-        sessions.update(row.id, {
-          model: buildTierRef(geminiTier.id),
-          agentType: 'claude-code',
-          resolvedModel: CLAUDE_MODEL,
-          resolvedProviderId: anthropicProvider.id,
-        });
-        messages.create(row.id, 'user', 'hi');
-        messages.create(row.id, 'assistant', 'hello');
-        const session = sessions.getById(row.id);
-        markUnhealthy(anthropicProvider.id, CLAUDE_MODEL);
-        const candidate = { effectiveModel: GEMINI_MODEL, providerIdHint: googleProvider.id };
-        expect(checkContinuationDispatchKind(session, session.id, null, candidate)).toBeNull();
-      } finally {
-        try { modelTiers.delete(geminiTier.id); } catch { /* noop */ }
-      }
-    });
+
 
     it('keeps the block for an explicit different-tier selection', () => {
       const session = createEstablishedTierSession();

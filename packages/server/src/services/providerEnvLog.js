@@ -12,14 +12,6 @@ export function logProviderEnv(provider, kind, env) {
     return;
   }
 
-  if (kind === 'google') {
-    console.log(`[SessionManager] buildProviderEnv: Provider "${provider.name}" (google) env vars:`, {
-      GEMINI_API_KEY: env.GEMINI_API_KEY ? '[SET]' : '[NOT SET]',
-      API_TIMEOUT_MS: env.API_TIMEOUT_MS,
-    });
-    return;
-  }
-
   if (kind === 'meta' || kind === 'xai') {
     logHostAuthProvider(provider, kind, env);
     return;

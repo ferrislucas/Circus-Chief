@@ -133,7 +133,7 @@ export const TOOL_TEMPLATE_PAYLOAD_TYPES = ['command', 'prompt'];
 /**
  * Catalog matrix source of truth.
  *
- * `CLAUDE_MODELS`, `OPENAI_MODELS`, and `GEMINI_MODELS` below ARE the
+ * `CLAUDE_MODELS` and `OPENAI_MODELS` below ARE the
  * researched catalog matrix (FRD-built-in-model-choices.md §0, "Required
  * provider research and complete catalogs"). Circus Chief ships against
  * fictional/forward-dated model identifiers in this environment, so there is
@@ -162,7 +162,7 @@ export const TOOL_TEMPLATE_PAYLOAD_TYPES = ['command', 'prompt'];
  */
 const CATALOG_EVIDENCE =
   'FRD-built-in-model-choices.md §9 canonical seed list (Circus Chief internal ' +
-  'product specification for this environment\'s Claude Code / Codex / Gemini CLI integrations).';
+  'product specification for this environment\'s Claude Code / Codex integrations).';
 const CATALOG_REVIEWED_DATE = '2026-07-25';
 
 export const CLAUDE_MODELS = [
@@ -310,22 +310,6 @@ export const MUSE_SUMMARY_MODELS = [
   'muse-spark-1.3',
   'muse-spark-1.3-contributor',
 ];
-
-export const GEMINI_MODELS = [
-  {
-    id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', description: 'Most capable reasoning model', seedId: 'google-gemini-2-5-pro',
-    lifecycle: 'current', defaultEnabled: true, evidence: CATALOG_EVIDENCE, reviewedDate: CATALOG_REVIEWED_DATE,
-  },
-  {
-    id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Fast & cost-efficient', seedId: 'google-gemini-2-5-flash',
-    lifecycle: 'current', defaultEnabled: true, evidence: CATALOG_EVIDENCE, reviewedDate: CATALOG_REVIEWED_DATE,
-  },
-  {
-    id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite', description: 'Lightweight & cost-efficient', seedId: 'google-gemini-2-5-flash-lite',
-    lifecycle: 'current', defaultEnabled: true, evidence: CATALOG_EVIDENCE, reviewedDate: CATALOG_REVIEWED_DATE,
-  },
-];
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 export const MUSE_MODELS = [
   {
