@@ -10,6 +10,10 @@ import { getApiCurlCommand, buildTlsTrustDocs } from './tlsTrust.js';
 
 export { getApiBaseUrl };
 
+function attachmentPathSuffix(attachment) {
+  return attachment.filePath ? `, path: ${attachment.filePath}` : '';
+}
+
 /**
  * Build prompt with file attachment context for the current turn
  * Includes text file contents inline, describes other file types
@@ -40,9 +44,9 @@ export function buildPromptWithAttachments(prompt, fileAttachments) {
         return `\n[Attached file: ${att.filename} (${att.mimeType}, ${att.size} bytes) - could not decode]`;
       }
     } else if (att.mimeType.startsWith('image/')) {
-      return `\n[Attached image: ${att.filename} (${att.mimeType}, ${att.size} bytes)]`;
+      return `\n[Attached image: ${att.filename} (${att.mimeType}, ${att.size} bytes)${attachmentPathSuffix(att)}]`;
     } else if (att.mimeType === 'application/pdf') {
-      return `\n[Attached PDF: ${att.filename} (${att.size} bytes)]`;
+      return `\n[Attached PDF: ${att.filename} (${att.size} bytes)${attachmentPathSuffix(att)}]`;
     } else {
       return `\n[Attached file: ${att.filename} (${att.mimeType}, ${att.size} bytes)]`;
     }

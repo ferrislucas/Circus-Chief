@@ -139,3 +139,72 @@ it('waits for stdout to drain before classifying an exit as a missing thread', a
   const consume = async () => { for await (const _event of adapter.execute({ prompt: 'next', options: { model: 'test', resume: id } })) { /* drain */ } };
   await expect(consume()).rejects.toMatchObject({ code: 'CODEX_CLI_EXIT' });
 });
+
+it('waits for a late mismatching thread after successful process exit', async () => {
+  const adapter = new CodexAdapter({ probeCodexVersion: async () => '0.160.0', spawnCodexProcess: () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {};
+    setImmediate(() => {
+      child.emit('exit', 0);
+      setImmediate(() => { child.stdout.end(JSON.stringify({ type: 'thread.started', thread_id: '550e8400-e29b-41d4-a716-446655440001' })); child.stderr.end(); });
+    });
+    return child;
+  } });
+  const consume = async () => { for await (const _event of adapter.execute({ prompt: 'next', options: { model: 'test', resume: id } })) { /* drain */ } };
+  await expect(consume()).rejects.toMatchObject({ code: 'CODEX_RESUME_MISMATCH' });
+});
+
+it('passes current resume instructions with the current turn', async () => {
+  let invocation; let stdin = '';
+  const adapter = new CodexAdapter({ probeCodexVersion: async () => '0.160.0', spawnCodexProcess: options => {
+    invocation = options;
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {};
+    child.stdin.on('data', chunk => { stdin += chunk; });
+    setImmediate(() => { child.stdout.end(`${JSON.stringify({ type: 'thread.started', thread_id: id })}\n`); child.stderr.end(); setImmediate(() => child.emit('exit', 0)); });
+    return child;
+  } });
+  for await (const _event of adapter.execute({ prompt: 'arguments', options: { model: 'test', resume: id, resumeInstructions: 'skill body' } })) { /* drain */ }
+  expect(invocation.args).toContain(id);
+  expect(stdin).toContain('skill body');
+  expect(stdin).toContain('arguments');
+});
+
+it('drains late assistant and terminal events after exit, including a final unterminated line', async () => {
+  const adapter = new CodexAdapter({ probeCodexVersion: async () => '0.160.0', spawnCodexProcess: () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {};
+    setImmediate(() => {
+      child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: id })}\n`);
+      child.emit('exit', 0);
+      setImmediate(() => {
+        child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'late answer' } })}\n`);
+        child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }));
+        child.stderr.end();
+      });
+    });
+    return child;
+  } });
+  const events = [];
+  for await (const event of adapter.execute({ prompt: 'next', options: { model: 'test', resume: id } })) events.push(event);
+  expect(events.filter(event => event.type === 'assistant')).toHaveLength(1);
+  expect(events.find(event => event.type === 'assistant').message.content[0].text).toBe('late answer');
+  expect(events.filter(event => event.type === 'result')).toEqual([{ type: 'result', subtype: 'success', usage: { input_tokens: 12, output_tokens: 4 } }]);
+});
+
+it('uses late stderr and a late event when classifying a failed resume', async () => {
+  const adapter = new CodexAdapter({ probeCodexVersion: async () => '0.160.0', spawnCodexProcess: () => {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {};
+    setImmediate(() => {
+      child.emit('exit', 1);
+      setImmediate(() => {
+        child.stdout.end(JSON.stringify({ type: 'thread.started', thread_id: id }));
+        child.stderr.end('thread not found: late diagnostic');
+      });
+    });
+    return child;
+  } });
+  const consume = async () => { for await (const _event of adapter.execute({ prompt: 'next', options: { model: 'test', resume: id } })) { /* drain */ } };
+  await expect(consume()).rejects.toMatchObject({ code: 'CODEX_CLI_EXIT', message: 'thread not found: late diagnostic' });
+});

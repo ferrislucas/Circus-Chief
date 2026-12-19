@@ -1,7 +1,9 @@
 import { createClaudeCodeSpawner } from './nodeSpawnHelper.js';
+import { DEFAULT_SYSTEM_PROMPT } from '@circuschief/shared';
 import { resolveClaudeMcpServers, resolveCodexMcpServers } from './claudeMcpConfigResolver.js';
 import {
   buildSystemPromptConfig,
+  PLAN_MODE_PROMPT,
   getGeminiApprovalModeForSession,
   getMuseApprovalModeForSession,
   getPermissionModeForSession,
@@ -96,6 +98,7 @@ function buildCodexQueryParams({
       effortLevel: session?.effortLevel ?? null,
       systemPrompt: buildSystemPromptConfig(sessionId, session.projectId, systemPrompt, session.mode),
       sandboxMode: getSandboxModeForSession(session?.mode),
+      ...(resumeSessionId && { resumeInstructions: [session?.mode === 'plan' ? PLAN_MODE_PROMPT : '', systemPrompt || DEFAULT_SYSTEM_PROMPT].filter(Boolean).join('\n\n') }),
       ...(resumeSessionId && { resume: resumeSessionId }),
       ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
     },

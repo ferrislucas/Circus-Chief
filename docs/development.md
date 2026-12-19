@@ -161,6 +161,10 @@ The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) suppor
 
 The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API path sends requests through the OpenAI SDK, outside the Codex CLI sandbox. UUID thread handles resume through the CLI (version 0.124.0 or newer), with the current sandbox and non-interactive approval policy applied; legacy handles continue with transcript replay.
 
+Native resumes carry current project or skill instructions as turn-local context, together with current attachment paths; they do not resend the accumulated session preamble. A live check with CLI 0.160.0 found that `developer_instructions` configuration alone did not produce the requested response on resume, while explicit turn-local instructions did.
+
+**Plan-mode acceptance remains pending.** In an isolated, otherwise writable directory, a CLI 0.160.0 thread started with `--sandbox workspace-write` was resumed with `codex exec resume --json --skip-git-repo-check -c sandbox_mode=read-only -c approval_policy=never <thread-id> <prompt>`. The requested and reported thread IDs matched and the sentinel remained absent. The model reported an operation-not-permitted result, but the JSON stream contained no command-execution event, so this does not prove an actual write was attempted or denied. To complete the check, repeat with a unique sentinel in a directory verified writable outside the sandbox and retain sanitized evidence of the matching thread IDs, actual command execution, denial, and absent sentinel. Do not count a model refusal or unsupported claim of denial as enforcement evidence.
+
 **MCP server forwarding:** Codex forwards only approved project `.mcp.json` MCP servers. User-level `~/.claude.json` MCP servers and local Claude project-entry MCP servers (from the project key in `~/.claude.json`) are not forwarded to Codex.
 
 | Capability | Supported |

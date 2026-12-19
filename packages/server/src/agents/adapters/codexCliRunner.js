@@ -10,7 +10,9 @@ export async function *executeCodexCli(child, queryParams, options, markCliUnava
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
-  writePromptToStdin(child, options.resume ? queryParams.prompt : composeCliPrompt(options.systemPrompt, queryParams.prompt));
+  writePromptToStdin(child, options.resume
+    ? composeCliPrompt(options.resumeInstructions, queryParams.prompt)
+    : composeCliPrompt(options.systemPrompt, queryParams.prompt));
   attachStdoutReader(child, state);
   attachStderrReader(child, state);
   attachProcessLifecycleHandlers(child, state);
@@ -166,7 +168,7 @@ function attachProcessLifecycleHandlers(child, state) {
   child.on('exit', (code) => {
     // Exit can precede the last stdout/stderr bytes. Classify only after both
     // streams have drained so a late event cannot be mistaken for a miss.
-    if (!state.options.resume || code === 0 || state.receivedCliEvent || state.error || state.options.abortController?.signal?.aborted) {
+    if (!state.options.resume || state.error || state.options.abortController?.signal?.aborted) {
       return handleChildExit(code, state);
     }
     const streams = [child.stdout, child.stderr].filter(stream => stream && !stream.readableEnded && !stream.destroyed);
