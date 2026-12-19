@@ -78,13 +78,24 @@
   place-items: center;
   padding: 1rem;
   background: rgba(0, 0, 0, .42);
+  /* Gestures on the dimmed area outside the dialog must not scroll the page
+     behind the modal — on touch devices that body scroll pans the fixed
+     dialog off-screen and strands its close button. */
+  overscroll-behavior: contain;
 }
 
 .allowance-dialog {
   width: min(36rem, 100%);
   max-height: 80vh;
+  /* dvh tracks the real visible viewport on mobile browsers whose toolbars
+     expand/collapse; the vh line stays as the fallback for older engines. */
+  max-height: 80dvh;
   padding: 1rem;
   overflow: auto;
+  /* The dialog owns its scroll: once its content bottoms out, the same
+     gesture must never chain into the page behind the backdrop (the leak the
+     provider-usage-dialog-scroll E2E pins). */
+  overscroll-behavior: contain;
   outline: none;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -176,6 +187,7 @@
   .allowance-dialog {
     align-self: end;
     max-height: 85vh;
+    max-height: 85dvh;
     border-radius: 10px 10px 0 0;
   }
 }
