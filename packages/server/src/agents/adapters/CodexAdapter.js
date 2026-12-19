@@ -1,6 +1,10 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { BaseAgent } from '../BaseAgent.js';
 import { executeCodexCli } from './codexCliRunner.js';
 import { createCodexSpawner } from '../../services/codexSpawnHelper.js';
+import { createRobustEnv } from '../../services/nodeSpawnHelper.js';
+import { isE2ESpawnCaptureEnabled } from '../../services/e2eSpawnCapture.js';
 import { createOpenAIStream } from './openaiDirectApi.js';
 import { serializeMcpServersToArgs } from './codexMcpSerialization.js';
 import { createCodexRolloutWatcher } from '../../services/codexRolloutWatcher.js';
@@ -36,10 +40,7 @@ let codexCliUnavailable = false;
  *   - thinking:    false
  *   - reasoningEffort: true
  *   - toolUse:     true
- *   - resume:      false  (Codex CLI v0.124.0 supports `codex resume` and
- *                          `codex exec resume`, but Circus Chief defers
- *                          wiring to a later phase — see
- *                          docs/plans/openai-codex-agent.md §Phase 4.5)
+ *   - resume:      true for CLI threads with UUID handles (CLI >= 0.124.0)
  */
 export class CodexAdapter extends BaseAgent {
   static capabilities = Object.freeze({
@@ -47,7 +48,7 @@ export class CodexAdapter extends BaseAgent {
     thinking: false,
     reasoningEffort: true,
     toolUse: true,
-    resume: false,
+    resume: true,
   });
 
   /**
@@ -59,9 +60,10 @@ export class CodexAdapter extends BaseAgent {
    *   where {@code client.chat.completions.create} is OpenAI-SDK-compatible.
    * @param {Object} [opts.rest] - Passed to {@link BaseAgent}.
    */
-  constructor({ spawnCodexProcess, openaiClientFactory, allowanceObserver = null, clock = Date, ...rest } = {}) {
+  constructor({ spawnCodexProcess, openaiClientFactory, probeCodexVersion, allowanceObserver = null, clock = Date, ...rest } = {}) {
     super(rest);
     this._spawnCodex = spawnCodexProcess;
+    this._probeCodexVersion = probeCodexVersion || probeVersion;
     this._openaiClientFactory = openaiClientFactory;
     this._allowance = { allowanceObserver, clock };
   }
@@ -71,7 +73,7 @@ export class CodexAdapter extends BaseAgent {
   }
 
   supportsResume() {
-    return false;
+    return true;
   }
 
   /**
@@ -82,6 +84,11 @@ export class CodexAdapter extends BaseAgent {
    */
   async *execute(queryParams, _meta) {
     const options = queryParams.options || {};
+    if (options.resume && this._shouldUseDirectApi()) {
+      const error = new Error('Codex native resume requires the Codex CLI');
+      error.code = 'CODEX_CLI_NOT_FOUND';
+      throw error;
+    }
     if (this._shouldUseDirectApi()) {
       yield* this._executeDirectApi(queryParams, options);
       return;
@@ -90,6 +97,7 @@ export class CodexAdapter extends BaseAgent {
   }
 
   _shouldUseDirectApi() {
+    if (this._spawnCodex) return false;
     if (process.env.USE_CODEX_DIRECT_API === '1') return true;
     if (this._spawnCodex === null) return true;
     if (codexCliUnavailable) return true;
@@ -111,6 +119,7 @@ export class CodexAdapter extends BaseAgent {
    *     {@code buildCodexQueryParams} from {@code session.mode}.
    */
   async *_executeCli(queryParams, options) {
+    if (options.resume && !isE2ESpawnCaptureEnabled()) await assertResumeVersion(this._probeCodexVersion, options);
     const child = this._spawnCodexChild(queryParams, options);
     const rolloutWatcher = this._maybeCreateRolloutWatcher(options);
     if (!rolloutWatcher) {
@@ -153,13 +162,7 @@ export class CodexAdapter extends BaseAgent {
     const { cwd, env, abortController, model, sandboxMode, effortLevel, mcpServers } = options;
     const effectiveSandbox = sandboxMode || 'workspace-write';
     const codexReasoningEffort = resolveCodexReasoningEffort(effortLevel);
-    const args = [
-      'exec',
-      '--json',
-      '--skip-git-repo-check',
-      '--sandbox', effectiveSandbox,
-      '-m', model,
-    ];
+    const args = buildCodexArgs(options.resume, effectiveSandbox, model);
 
     if (codexReasoningEffort) {
       args.push(
@@ -173,6 +176,7 @@ export class CodexAdapter extends BaseAgent {
       ? serializeMcpServersToArgs(mcpServers, { baseEnv: env })
       : { args: [], env: {} };
     args.push(...mcpConfig.args);
+    if (options.resume) args.push(options.resume, '-');
 
     console.log('[CodexAdapter] auth_mode_hint =', env?.OPENAI_API_KEY ? 'apikey' : 'chatgpt');
 
@@ -316,4 +320,41 @@ function makeTextDeltaEvent(text) {
       delta: { type: 'text_delta', text },
     },
   };
+}
+
+async function probeVersion(options) {
+  try {
+    const { stdout } = await promisify(execFile)('codex', ['--version'], { cwd: options.cwd, env: createRobustEnv(options.env), timeout: 10000, signal: options.abortController?.signal });
+    return stdout;
+  } catch (cause) {
+    if (cause.code === 'ENOENT') {
+      const error = new Error('Codex CLI not found');
+      error.code = 'CODEX_CLI_NOT_FOUND';
+      throw error;
+    }
+    throw cause;
+  }
+}
+
+async function assertResumeVersion(probe, options) {
+  const output = await probe(options);
+  const match = String(output).match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) {
+    const error = new Error('Unable to determine Codex CLI version');
+    error.code = 'CODEX_CLI_VERSION_UNKNOWN';
+    throw error;
+  }
+  const [major, minor] = match.slice(1).map(Number);
+  if (major === 0 && minor < 124) {
+    const error = new Error('Codex resume requires CLI 0.124.0 or newer. Upgrade with npm i -g @openai/codex@latest');
+    error.code = 'CODEX_CLI_TOO_OLD';
+    throw error;
+  }
+}
+
+function buildCodexArgs(resume, sandbox, model) {
+  return [
+    'exec', ...(resume ? ['resume'] : []), '--json', '--skip-git-repo-check',
+    ...(resume ? ['-c', `sandbox_mode=${sandbox}`, '-c', 'approval_policy=never'] : ['--sandbox', sandbox]), '-m', model,
+  ];
 }

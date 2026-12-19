@@ -1272,3 +1272,12 @@ describe('self-signed agent API trust (Finding 1)', () => {
     60000
   );
 });
+
+it.each([
+  ['photo.png', 'image/png'],
+  ['document.pdf', 'application/pdf'],
+])('includes the saved path for a current %s attachment', (filename, mimeType) => {
+  const filePath = `/work/.attachments/id-${filename}`;
+  const prompt = buildPromptWithAttachments('inspect', [{ filename, mimeType, size: 5, filePath }]);
+  expect(prompt).toContain(filePath);
+});

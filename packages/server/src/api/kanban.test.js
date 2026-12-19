@@ -23,7 +23,8 @@ vi.mock('../websocket.js', () => ({
 
 // Short-circuit lane-entry delivery: drain behavior (queue flips, run
 // creation, broadcasts) stays real while provider dispatch does not run.
-vi.mock('../services/kanbanTriggers.js', () => ({
+vi.mock('../services/kanbanTriggers.js', async (importOriginal) => ({
+  ...await importOriginal(),
   triggerOnEnterTemplate: vi.fn().mockResolvedValue({ delivered: true, rootSessionId: null }),
   triggerOnEnterPrompt: vi.fn().mockResolvedValue({ delivered: true, rootSessionId: null }),
 }));

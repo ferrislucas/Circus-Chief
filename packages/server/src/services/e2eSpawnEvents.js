@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 /**
  * Agent-type-specific JSONL event writers for the E2E scripted spawn-capture
  * seam (see e2eSpawnCapture.js). Each writer emits the same wire protocol the
@@ -12,9 +14,9 @@ export function writeJsonLine(stream, value) {
  * Full success sequence for `agentType`, ending with a terminal
  * result/turn.completed event.
  */
-export function writeCapturedAgentEvents(agentType, stdout) {
+export function writeCapturedAgentEvents(agentType, stdout, threadId = randomUUID()) {
   if (agentType === 'codex') {
-    writeJsonLine(stdout, { type: 'thread.started', thread_id: `e2e-codex-${Date.now()}` });
+    writeJsonLine(stdout, { type: 'thread.started', thread_id: threadId });
     writeJsonLine(stdout, { type: 'turn.started' });
     writeJsonLine(stdout, {
       type: 'item.completed',
@@ -69,9 +71,9 @@ export function writeCapturedAgentEvents(agentType, stdout) {
  * failover loop correctly treats the subsequent error as non-eligible
  * (mid-conversation), not a start-time failure.
  */
-export function writePartialAgentOutput(agentType, stdout) {
+export function writePartialAgentOutput(agentType, stdout, threadId = randomUUID()) {
   if (agentType === 'codex') {
-    writeJsonLine(stdout, { type: 'thread.started', thread_id: `e2e-codex-${Date.now()}` });
+    writeJsonLine(stdout, { type: 'thread.started', thread_id: threadId });
     writeJsonLine(stdout, { type: 'turn.started' });
     writeJsonLine(stdout, {
       type: 'item.completed',
