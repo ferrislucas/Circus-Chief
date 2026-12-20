@@ -176,6 +176,7 @@
         :key="activeSessionId"
         :session-id="activeSessionId"
         :scroll-container-ref="effectiveScrollContainer"
+        :sticky-header-ref="headerRef"
         :hide-new-conversation="true"
         initial-scroll-target="latest-agent-turn"
         @prompt-focus="handlePromptFocus"

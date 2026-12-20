@@ -2795,6 +2795,13 @@ describe('ConversationTab - Scroll container behavior', () => {
     await wrapper.vm.$nextTick?.();
   }
 
+  it('forwards the sticky header to the messages component', async () => {
+    const header = document.createElement('div');
+    const wrapper = mountComponent({ sessionId: 'sess-123', stickyHeaderRef: header });
+    await flushAll(wrapper);
+    expect(wrapper.findComponent({ name: 'ConversationMessages' }).props('stickyHeaderRef')).toBe(header);
+  });
+
   describe('Scroll container structure', () => {
     it('renders messages container with ref="messagesContainer"', async () => {
       const wrapper = mountComponent();
