@@ -327,6 +327,16 @@ describe('useModelInfo', () => {
       ]);
     });
 
+    it('uses the supported provider record for a custom gemini-named model', () => {
+      useProvidersStore().providers[1].models.push({ modelId: 'gemini-custom', displayName: 'Custom Choice', description: 'Custom description' });
+      const { getModelDisplayName, getModelDescription, getModelInfo } = useModelInfo();
+      expect(getModelDisplayName('gemini-custom')).toBe('Custom Choice');
+      expect(getModelDescription('gemini-custom')).toBe('Custom description');
+      expect(getModelInfo('gemini-custom').agentType).toBe('codex');
+      expect(getModelDisplayName('gemini-2.5-flash')).toBe('Gemini 2.5 Flash');
+      expect(getModelDescription('gemini-2.5-flash')).toBe('gemini-2.5-flash');
+    });
+
     it('resolves Codex model ID to agentType="codex" with thinking disabled', async () => {
       const { getModelInfo, fetchAgentCapabilities } = useModelInfo();
 

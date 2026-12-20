@@ -78,56 +78,14 @@ describe('summaryModelClient', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  it('adapts the real summary schema for Google without mutating it', async () => {
-    const original = structuredClone(SESSION_SUMMARY_SCHEMA);
-    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }) });
-    const resolvedModel = { model: 'gemini-test', providerId: 'google', kind: 'google', provider: { authToken: 'key' } };
 
-    await callSummaryModel('prompt', [], 'completed', { resolvedModel });
 
-    const schema = JSON.parse(fetch.mock.calls[0][1].body).generationConfig.responseSchema;
-    const { additionalProperties, ...expected } = original;
-    expect(additionalProperties).toBe(false);
-    expect(original.required).toHaveLength(7);
-    expect(schema).toEqual({
-      ...expected,
-      properties: {
-        ...expected.properties,
-        pr_url: { ...expected.properties.pr_url, type: 'string', nullable: true },
-        session_title: { ...expected.properties.session_title, type: 'string', nullable: true },
-      },
-    });
-    expect(SESSION_SUMMARY_SCHEMA).toEqual(original);
-  });
 
-  it('adapts nested custom Google schemas while preserving property names and constraints', async () => {
-    const jsonSchema = {
-      type: 'object', additionalProperties: false, required: ['additionalProperties', 'entries'],
-      properties: {
-        additionalProperties: { type: 'string', description: 'A property name' },
-        entries: { type: 'array', items: {
-          type: 'object', additionalProperties: false, required: ['value'],
-          properties: { value: { type: ['null', 'string'], enum: ['yes', 'no'], description: 'Choice' } },
-        } },
-      },
-    };
-    const original = structuredClone(jsonSchema);
-    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }) });
-    const resolvedModel = { model: 'gemini-test', providerId: 'google', kind: 'google', provider: { authToken: 'key' } };
 
-    await callSummaryModel('prompt', [], 'completed', { resolvedModel, jsonSchema });
-
-    expect(JSON.parse(fetch.mock.calls[0][1].body).generationConfig.responseSchema).toEqual({
-      type: 'object', required: ['additionalProperties', 'entries'],
-      properties: {
-        additionalProperties: { type: 'string', description: 'A property name' },
-        entries: { type: 'array', items: {
-          type: 'object', required: ['value'],
-          properties: { value: { type: 'string', nullable: true, enum: ['yes', 'no'], description: 'Choice' } },
-        } },
-      },
-    });
-    expect(jsonSchema).toEqual(original);
+  it('rejects an unsupported Google summary without network access', async () => {
+    const resolvedModel = { model: 'custom', providerId: 'legacy', kind: 'google', provider: {} };
+    await expect(callSummaryModel('prompt', [], 'completed', { resolvedModel })).rejects.toThrow(/unsupported provider kind/i);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('calls built-in Anthropic through Claude with provider metadata', async () => {
@@ -528,38 +486,7 @@ describe('callSummaryModel tier failover (Work Item 2)', () => {
     expect(mocks.callClaude).toHaveBeenCalledTimes(1);
   });
 
-  it('dispatches a Google tier member rather than skipping it', async () => {
-    const googleProvider = modelProviders.create({ name: 'Summary Google Provider', kind: 'google', authToken: 'google-summary-key' });
-    modelProviders.addModel(googleProvider.id, { modelId: 'gemini-summary-model', displayName: 'Gemini' });
-    const mixedTier = modelTiers.create({
-      name: 'Mixed Summary Tier',
-      members: [
-        { providerId: googleProvider.id, modelId: 'gemini-summary-model', position: 0 },
-        { providerId: providerA.id, modelId: 'summary-model-a', position: 1 },
-      ],
-    });
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: '{"short_summary":"from Gemini"}' }] } }] }),
-    });
 
-    const result = await callSummaryModel('prompt', [], 'completed', {
-      summarySettings: tierSettings(mixedTier.id),
-      logMeta: { sessionId: 'summary-session-4', callType: 'generateSessionSummary' },
-    });
-
-    expect(result).toBe('{"short_summary":"from Gemini"}');
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][0]).toContain('gemini-summary-model:generateContent');
-    // Credentials travel in the x-goog-api-key header — never in the URL
-    // (URLs are logged, persisted in diagnostics, and replayable).
-    expect(fetch.mock.calls[0][0]).not.toContain('google-summary-key');
-    expect(fetch.mock.calls[0][0]).not.toContain('key=');
-    expect(fetch.mock.calls[0][1]?.headers?.['x-goog-api-key']).toBe('google-summary-key');
-    expect(mocks.callClaude).not.toHaveBeenCalled();
-    expect(isUnhealthy(googleProvider.id, 'gemini-summary-model')).toBe(false);
-    expect(mocks.agentCallLogger._logFailoverEvent).not.toHaveBeenCalled();
-  });
 
   it('falls through to the default summary model when the tier has no resolvable members', async () => {
     const emptyTier = modelTiers.create({ name: 'Empty Summary Tier' });

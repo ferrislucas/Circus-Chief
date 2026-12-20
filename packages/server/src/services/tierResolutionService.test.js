@@ -813,17 +813,17 @@ describe('tierResolutionService', () => {
       }
     });
 
-    it('advances a cooled continuation pin onto the next in-scope member, including Gemini', () => {
+    it('advances a cooled continuation pin onto the next in-scope member, including Muse', () => {
       const providerBClaude = modelProviders.create({ name: 'Provider B Claude', kind: 'anthropic' });
-      const providerCGemini = modelProviders.create({ name: 'Provider C Gemini', kind: 'google' });
+      const providerCMuse = modelProviders.create({ name: 'Provider C Muse', kind: 'meta' });
       modelProviders.addModel(providerBClaude.id, { modelId: 'model-b-claude', displayName: 'Model B Claude' });
-      modelProviders.addModel(providerCGemini.id, { modelId: 'model-c-gemini', displayName: 'Model C Gemini' });
+      modelProviders.addModel(providerCMuse.id, { modelId: 'model-c-secondary', displayName: 'Model C Muse' });
       const tier = modelTiers.create({
         name: 'Compatible Advance Tier',
         members: [
           { providerId: providerA.id, modelId: 'model-a', position: 0 },
           { providerId: providerBClaude.id, modelId: 'model-b-claude', position: 1 },
-          { providerId: providerCGemini.id, modelId: 'model-c-gemini', position: 2 },
+          { providerId: providerCMuse.id, modelId: 'model-c-secondary', position: 2 },
         ],
       });
       const session = {
@@ -835,9 +835,9 @@ describe('tierResolutionService', () => {
       markUnhealthy(providerBClaude.id, 'model-b-claude');
       try {
         expect(resolveTierRefForContinue(session, null)).toEqual({
-          effectiveModel: 'model-c-gemini',
-          providerIdHint: providerCGemini.id,
-          persist: { resolvedModel: 'model-c-gemini', resolvedProviderId: providerCGemini.id },
+          effectiveModel: 'model-c-secondary',
+          providerIdHint: providerCMuse.id,
+          persist: { resolvedModel: 'model-c-secondary', resolvedProviderId: providerCMuse.id },
         });
       } finally {
         clearUnhealthy(providerBClaude.id, 'model-b-claude');

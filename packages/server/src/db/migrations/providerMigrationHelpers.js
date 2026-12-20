@@ -1,11 +1,10 @@
 /* eslint-disable max-lines -- Follow-up tracked in ferrislucas/Circus-Chief#1149 (review finding #9): migration helpers share provider constants and preserve ordered upgrade operations. Remove this waiver when the file is split (timeouts/lifecycle-style extraction). */
-import { CLAUDE_MODELS, OPENAI_MODELS, GEMINI_MODELS, MUSE_MODELS } from '@circuschief/shared';
+import { CLAUDE_MODELS, OPENAI_MODELS, MUSE_MODELS } from '@circuschief/shared';
 import { getTableSql } from './migrationUtils.js';
 import { BUILT_IN_OPENAI_COMMIT_ATTRIBUTION } from '../seedBaselineData.js';
 
 const ANTHROPIC_PROVIDER_ID = 'anthropic-default';
 const OPENAI_PROVIDER_ID = 'openai-default';
-const GOOGLE_PROVIDER_ID = 'google-default';
 const META_PROVIDER_ID = 'meta-default';
 const XAI_PROVIDER_ID = 'xai-default';
 const FABLE_MODEL = {
@@ -18,17 +17,17 @@ const FABLE_MODEL = {
 
 /**
  * Insert (or, on re-run, no-op via `INSERT OR IGNORE`) one `provider_models`
- * row per entry in `models` for the given `providerId`. Shared by all three
+ * row per entry in `models` for the given `providerId`. Shared by the
  * built-in seed helpers below so each provider's catalog -- `CLAUDE_MODELS`,
- * `OPENAI_MODELS`, `GEMINI_MODELS` -- is the single source of truth for its
+ * `OPENAI_MODELS` -- is the single source of truth for its
  * seeded rows (FRD-built-in-model-choices.md FR-1.2); there is no
  * hand-maintained duplicate list for any built-in provider.
  *
  * @param {import('better-sqlite3').Database} db
  * @param {string} providerId
- * @param {Array} models - one of CLAUDE_MODELS / OPENAI_MODELS / GEMINI_MODELS
+ * @param {Array} models - one of CLAUDE_MODELS / OPENAI_MODELS
  * @param {(model: object) => string} tierFor - resolves the `tier` column
- *   value for a catalog entry (Anthropic rows carry a real tier; OpenAI/Google
+ *   value for a catalog entry (Anthropic rows carry a real tier; OpenAI
  *   built-in rows use the fixed 'custom' tier).
  */
 function seedCatalogModels(db, providerId, models, tierFor) {
@@ -46,8 +45,7 @@ function seedCatalogModels(db, providerId, models, tierFor) {
 /**
  * Single source of truth for the Anthropic built-in seed rows: derived from
  * `CLAUDE_MODELS` (shared/src/types.js), mirroring how
- * `seedBuiltInOpenAIProvider` derives from `OPENAI_MODELS` and
- * `seedBuiltInGoogleProvider` derives from `GEMINI_MODELS`. There is no
+ * `seedBuiltInOpenAIProvider` derives from `OPENAI_MODELS`. There is no
  * hand-maintained duplicate list here anymore -- adding a supported Claude
  * model is a one-line change to `CLAUDE_MODELS` (FRD-built-in-model-choices.md
  * FR-1.2).
@@ -98,23 +96,10 @@ export function seedBuiltInOpenAIProvider(db) {
   seedCatalogModels(db, OPENAI_PROVIDER_ID, OPENAI_MODELS, () => 'custom');
 }
 
-export function seedBuiltInGoogleProvider(db) {
-  const now = Date.now();
-
-  db.prepare(
-    `INSERT OR IGNORE INTO providers (
-       id, name, base_url, auth_token, kind, is_built_in, created_at, updated_at
-     )
-     VALUES (?, ?, NULL, NULL, 'google', 1, ?, ?)`
-  ).run(GOOGLE_PROVIDER_ID, 'Google (Official)', now, now);
-
-  seedCatalogModels(db, GOOGLE_PROVIDER_ID, GEMINI_MODELS, () => 'custom');
-}
-
 /**
  * Seed (and backfill) the built-in Meta provider and its Muse model rows.
  *
- * Mirrors {@link seedBuiltInGoogleProvider}: `INSERT OR IGNORE` over the
+ * Uses the same seed strategy: `INSERT OR IGNORE` over the
  * current `MUSE_MODELS` catalog, so re-runs on every startup pick up newly
  * added built-in Muse models without a dedicated migration.
  */
@@ -408,7 +393,6 @@ export function seedBuiltInFable5(db) {
 const CATALOGS_BY_PROVIDER = [
   [ANTHROPIC_PROVIDER_ID, CLAUDE_MODELS, (model) => model.tier],
   [OPENAI_PROVIDER_ID, OPENAI_MODELS, () => 'custom'],
-  [GOOGLE_PROVIDER_ID, GEMINI_MODELS, () => 'custom'],
   [META_PROVIDER_ID, MUSE_MODELS, () => 'custom'],
 ];
 
@@ -448,7 +432,7 @@ const OLDER_LIFECYCLE_MIGRATION_MARKER = 'provider_models_disable_older_lifecycl
 
 /**
  * One-time, marker-guarded migration: disable every catalog entry classified
- * as `lifecycle: 'older'` across all three built-in providers. Guarded by a
+ * as `lifecycle: 'older'` across the built-in providers. Guarded by a
  * row in `app_settings` (rather than the `sort_order IS NULL` trick used by
  * the retired gpt-5.5-only migration) so it runs exactly once regardless of
  * when each row was originally seeded, and never re-disables a model a user

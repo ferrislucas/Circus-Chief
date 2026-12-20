@@ -121,7 +121,7 @@ describe('selection persistence ordering', () => {
       isDraftSession: () => false, updateSessionModel: vi.fn().mockResolvedValue() };
     const providers = { providers: [
       { id: 'openai', kind: 'openai', models: [{ modelId: 'gpt' }] },
-      { id: 'google', kind: 'google', models: [{ modelId: 'gemini' }] },
+      { id: 'meta', kind: 'meta', models: [{ modelId: 'muse' }] },
     ] };
     const scope = effectScope();
     let revert = () => {};
@@ -138,7 +138,7 @@ describe('selection persistence ordering', () => {
     await nextTick(); await nextTick();
     expect(followUp.followUpSelection()).toEqual({ model: null, providerId: null });
     window.confirm.mockReturnValue(false);
-    model.value = 'gemini'; provider.value = 'google'; followUp.onUserModelSelected();
+    model.value = 'muse'; provider.value = 'meta'; followUp.onUserModelSelected();
     await vi.waitFor(() => expect(model.value).toBe('gpt'));
     expect(followUp.followUpSelection()).toEqual({ model: null, providerId: null });
     expect(sessions.updateSessionModel).not.toHaveBeenCalled();

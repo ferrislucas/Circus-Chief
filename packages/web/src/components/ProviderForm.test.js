@@ -45,6 +45,7 @@ describe('ProviderForm — Phase 5 kind selector', () => {
     const options = select.findAll('option').map((o) => o.element.value);
     expect(options).toContain('anthropic');
     expect(options).toContain('openai');
+    expect(options).not.toContain('google');
   });
 
   it('defaults to anthropic and shows ANTHROPIC env-var hints', async () => {

@@ -71,7 +71,6 @@ export function buildTemplateSettingsFields(template) {
  */
 function inferBuiltInProviderId(modelId, providers) {
   const kind = modelId.startsWith('gpt-') ? 'openai'
-    : modelId.startsWith('gemini-') ? 'google'
       : modelId.startsWith('claude-') ? 'anthropic'
         : null;
   return providers.find(

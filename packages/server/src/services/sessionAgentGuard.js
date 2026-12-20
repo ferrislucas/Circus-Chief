@@ -12,20 +12,19 @@ const DEFAULT_AGENT_TYPE = 'claude-code';
 export const AGENT_TYPE_LABELS = Object.freeze({
   'claude-code': 'Claude Code',
   codex: 'Codex',
-  gemini: 'Gemini',
   muse: 'Muse',
   'grok-build': 'Grok Build',
 });
 
 /**
  * Agent kinds eligible for an in-place cross-provider switch:
- * claude-code, codex, muse, grok-build, and gemini. A kind change is
+ * claude-code, codex, muse, and grok-build. A kind change is
  * allowed only when both sides are in this set. The set is the source of
  * truth for interactive switches and for tier failover. Do not copy a
  * shorter list from older failover notes.
  */
 export const IN_SCOPE_SWITCH_KINDS = Object.freeze([
-  'claude-code', 'codex', 'muse', 'grok-build', 'gemini',
+  'claude-code', 'codex', 'muse', 'grok-build',
 ]);
 
 /**
@@ -76,7 +75,7 @@ export function agentLabel(agentType) {
  * A raw `tier::<id>` sentinel must never be handed to
  * `resolveAgentTypeFromModel` directly — it owns no provider, so the lookup
  * silently falls through to the 'claude-code' default, which is wrong
- * whenever the tier's actual active member is a Codex/Gemini model. This
+ * whenever the tier's actual active member is a Codex model. This
  * helper is the single place that resolves a tier ref (via the same
  * cooldown-blind structural resolver) before any
  * agent-kind decision is made.
@@ -153,7 +152,7 @@ export function resolveModelForAgentKind(modelOrRef, providerIdHint = null, sess
  * per attempt before dispatching the agent.
  *
  * @param {string|null|undefined} modelOrRef - A concrete model id or a tier ref.
- * @returns {string} 'claude-code' | 'codex' | 'gemini'
+ * @returns {string} 'claude-code' | 'codex'
  */
 export function deriveAgentTypeForModelOrTier(modelOrRef) {
   const resolved = resolveModelForAgentKind(modelOrRef);
@@ -349,7 +348,7 @@ function isOwnBindingTierAdvance(session, requestedModel, candidate) {
  *
  * Same-kind candidates are vacuously liftable. A tier sentinel is not a
  * concrete candidate. Both kinds must be in {@link IN_SCOPE_SWITCH_KINDS},
- * which includes gemini.
+ * which contains the supported agent kinds.
  *
  * @param {string} sessionAgentType - The session's current agent type.
  * @param {string|null} candidateModel - Concrete candidate model id.
@@ -598,7 +597,7 @@ export function sessionHasNoObservableAgentActivity(sessionId) {
  * - Returns {} when nothing needs to change (same-kind swap, etc.).
  * - Tier-aware (Work Item 2): `newModel` may be a `tier::<id>` ref. It is
  *   resolved to its active member via {@link resolveModelForAgentKind} before
- *   deriving the agent kind, so a Codex/Gemini-first tier correctly derives
+ *   deriving the agent kind, so a Codex-first tier correctly derives
  *   that kind rather than silently defaulting to 'claude-code'. A tier with
  *   no currently-resolvable member is a no-op here (leaves agentType/providerId
  *   untouched) — the run-time reconciliation path re-derives it once the
@@ -709,8 +708,7 @@ export function pendingModelClearanceForKindSwitch(pendingModel, newAgentType, s
  * leak into the new provider (claude-code ↔ muse) or linger silently
  * (→ codex). Only acts on started sessions (drafts have no chain) and only
  * when the update actually flips `agentType`. Same-kind updates keep the
- * chain. Gemini flips do reach here: the clear is what stops a later
- * resumable adapter from picking up a pre-Gemini thread.
+ * chain.
  *
  * @param {Object} session - The session row before the update.
  * @param {string} sessionId

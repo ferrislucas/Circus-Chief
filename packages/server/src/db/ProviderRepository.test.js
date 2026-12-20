@@ -1222,12 +1222,14 @@ describe('ProviderRepository', () => {
   // --- Phase 1: providers.kind ---
 
   describe('kind column', () => {
+    it('rejects creation of a Google provider', () => {
+      expect(() => repo.create({ name: 'Google', kind: 'google' })).toThrow(/Invalid provider kind/);
+    });
     it('exports the allowed kinds and agent mapping', () => {
-      expect(PROVIDER_KINDS).toEqual(['anthropic', 'openai', 'google', 'meta', 'xai']);
+      expect(PROVIDER_KINDS).toEqual(['anthropic', 'openai', 'meta', 'xai']);
       expect(AGENT_TYPE_BY_KIND).toEqual({
         anthropic: 'claude-code',
         openai: 'codex',
-        google: 'gemini',
         meta: 'muse',
         xai: 'grok-build',
       });

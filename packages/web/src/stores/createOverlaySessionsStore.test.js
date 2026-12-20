@@ -58,10 +58,10 @@ describe('createOverlaySessionsStore', () => {
     let resolve;
     api.updateSession.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
     const write = overlay.updateSessionModel('sess-1', 'gpt', 'openai');
-    overlay.currentSession = { id: 'sess-2', agentType: 'gemini' };
+    overlay.currentSession = { id: 'sess-2', agentType: 'muse' };
     resolve({ id: 'sess-1', agentType: 'codex' });
     await write;
-    expect(overlay.currentSession).toEqual({ id: 'sess-2', agentType: 'gemini' });
+    expect(overlay.currentSession).toEqual({ id: 'sess-2', agentType: 'muse' });
   });
 
   it('factory creates unique stores', () => {

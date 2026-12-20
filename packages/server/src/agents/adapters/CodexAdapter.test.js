@@ -231,6 +231,14 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args).toContain('gpt-4o');
   });
 
+  it('uses the CLI even when the direct API environment flag is set', async () => {
+    process.env.USE_CODEX_DIRECT_API = '1';
+    const spawn = vi.fn(() => createFakeChild({ stdoutLines: loadFixture() }));
+    const adapter = new CodexAdapter({ spawnCodexProcess: spawn });
+    await collect(adapter.execute({ prompt: 'hi', options: { model: 'gpt-4o', env: {} } }));
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
   it('CLI path: pins the rollout watcher to the first emitted session id', async () => {
     const fakeSpawn = vi.fn(() => createFakeChild({
       stdoutLines: [

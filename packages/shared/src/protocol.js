@@ -84,13 +84,13 @@ export const WS_MESSAGE_TYPES = {
 
   // Tier failover events
   TIER_FAILOVER: 'tier:failover',
+  // The stored agent thread could not be restored (resume miss); the turn
+  // continued from the conversation transcript instead (FR-29).
+  CONTEXT_REPLAY: 'context:replay',
   // Fires for each session whose tier binding was repaired server-side
   // (tier deleted/emptied) so the open session can notify instead of
   // silently changing its model.
   TIER_DEGRADED: 'tier:degraded',
-  // The stored agent thread could not be restored (resume miss); the turn
-  // continued from the conversation transcript instead (FR-29).
-  CONTEXT_REPLAY: 'context:replay',
   // A card arrived at a lane with automation disabled; its entry intent is
   // durable queue state rather than a spawned session.
   KANBAN_ENTRY_QUEUED: 'kanban:entry_queued',

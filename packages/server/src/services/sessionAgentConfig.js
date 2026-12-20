@@ -1,5 +1,4 @@
 import { createCodexSpawner } from './codexSpawnHelper.js';
-import { createGeminiSpawner } from './geminiSpawnHelper.js';
 import { isE2ESpawnCaptureEnabled } from './e2eSpawnCapture.js';
 import { agentGateway } from '../agents/AgentGateway.js';
 import { LoggingAgentWrapper } from '../agents/LoggingAgentWrapper.js';
@@ -14,7 +13,6 @@ export function buildAgentConfig(agentType) {
   if (agentType === 'codex') {
     return { spawnCodexProcess: createCodexSpawner() };
   }
-  if (agentType === 'gemini') return { spawnGeminiProcess: createGeminiSpawner() };
   if (agentType === 'grok-build') return {};
   // Muse spawns `muse exec` directly; no spawner injection needed in production.
   if (agentType === 'muse') return {};

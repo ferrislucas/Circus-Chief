@@ -19,14 +19,12 @@ describe('isCrossKindSwitchAllowed (cross-provider switch scope)', () => {
   let anthropicProvider;
   let openaiProvider;
   let metaProvider;
-  let googleProvider;
   let xaiProvider;
 
   const CLAUDE_A = 'claude-allowlist-a';
   const CLAUDE_B = 'claude-allowlist-b';
   const GPT_A = 'gpt-allowlist-a';
   const MUSE_A = 'muse-allowlist-a';
-  const GEMINI_A = 'gemini-allowlist-a';
   const GROK_A = 'grok-allowlist-a';
   const GROK_B = 'grok-allowlist-b';
 
@@ -58,13 +56,7 @@ describe('isCrossKindSwitchAllowed (cross-provider switch scope)', () => {
     });
     modelProviders.addModel(metaProvider.id, { modelId: MUSE_A, displayName: 'Muse A', tier: 'custom' });
 
-    googleProvider = modelProviders.create({
-      name: 'Google Allowlist',
-      baseUrl: 'https://generativelanguage.allowlist',
-      authToken: 'key-g',
-      kind: 'google',
-    });
-    modelProviders.addModel(googleProvider.id, { modelId: GEMINI_A, displayName: 'Gemini A', tier: 'custom' });
+
 
     xaiProvider = modelProviders.create({
       name: 'xAI Allowlist',
@@ -80,13 +72,12 @@ describe('isCrossKindSwitchAllowed (cross-provider switch scope)', () => {
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(metaProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(xaiProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
   });
 
-  it('scopes the switch to claude-code, codex, muse, grok-build, and gemini', () => {
-    expect([...IN_SCOPE_SWITCH_KINDS].sort()).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse']);
+  it('scopes the switch to claude-code, codex, muse, and grok-build', () => {
+    expect([...IN_SCOPE_SWITCH_KINDS].sort()).toEqual(['claude-code', 'codex', 'grok-build', 'muse']);
   });
 
   it('allows codex <-> claude-code in both directions', () => {
@@ -110,16 +101,7 @@ describe('isCrossKindSwitchAllowed (cross-provider switch scope)', () => {
     expect(isCrossKindSwitchAllowed('grok-build', MUSE_A)).toBe(true);
   });
 
-  it('allows any kind change involving gemini, either direction', () => {
-    expect(isCrossKindSwitchAllowed('claude-code', GEMINI_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('gemini', CLAUDE_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('codex', GEMINI_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('gemini', GPT_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('muse', GEMINI_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('gemini', MUSE_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('grok-build', GEMINI_A)).toBe(true);
-    expect(isCrossKindSwitchAllowed('gemini', GROK_A)).toBe(true);
-  });
+
 
   it('allows same-kind Grok model changes', () => {
     expect(isCrossKindSwitchAllowed('grok-build', GROK_B)).toBe(true);
@@ -127,7 +109,6 @@ describe('isCrossKindSwitchAllowed (cross-provider switch scope)', () => {
 
   it('allows same-kind model changes (existing behavior pinned)', () => {
     expect(isCrossKindSwitchAllowed('claude-code', CLAUDE_B)).toBe(true);
-    expect(isCrossKindSwitchAllowed('gemini', GEMINI_A)).toBe(true);
   });
 
   it('falls back to claude-code resolution for null/unknown models without crashing', () => {

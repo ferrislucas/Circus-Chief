@@ -5,21 +5,18 @@
  * stay unit-testable. The picker flow in ConversationTab resolves provider
  * kinds to agent types, asks this module whether a change needs
  * confirmation, and dispatches `updateSessionModel` only after confirm.
- * Gemini is in scope: a started-session switch confirms with the same
- * from/to sentence as the other kinds. The server accepts that switch.
  */
 
 import { isTierRef, parseTierRef } from '@circuschief/shared';
 
 /** Agent kinds eligible for an in-place switch (mirrors the server guard). */
 export const IN_SCOPE_SWITCH_KINDS = Object.freeze([
-  'claude-code', 'codex', 'muse', 'grok-build', 'gemini',
+  'claude-code', 'codex', 'muse', 'grok-build',
 ]);
 
 const AGENT_LABELS = Object.freeze({
   'claude-code': 'Claude Code',
   codex: 'Codex',
-  gemini: 'Gemini',
   muse: 'Muse',
   'grok-build': 'Grok Build',
 });
@@ -32,7 +29,6 @@ const AGENT_LABELS = Object.freeze({
  */
 export function agentTypeForKind(kind) {
   if (kind === 'openai') return 'codex';
-  if (kind === 'google') return 'gemini';
   if (kind === 'meta') return 'muse';
   if (kind === 'xai') return 'grok-build';
   return 'claude-code';
@@ -89,7 +85,7 @@ export function agentTypeForSelection(providers, tiers, providerId, modelId) {
   const member = available.find((entry) => entry.unhealthy !== true) || available[0];
   if (!member) return null;
   const provider = member.providerId && (providers || []).find((entry) => entry.id === member.providerId);
-  if (!provider || !['anthropic', 'openai', 'google', 'meta', 'xai'].includes(provider.kind)) return null;
+  if (!provider || !['anthropic', 'openai', 'meta', 'xai'].includes(provider.kind)) return null;
   return agentTypeForKind(provider.kind);
 }
 
@@ -160,7 +156,7 @@ export async function persistModelSelectionWithConfirm({
   } catch (err) {
     onError(err);
     // Roll back only when the server definitively refused (4xx — its state is
-    // provably unchanged, e.g. gemini cross-kind) AND this change is still
+    // provably unchanged, e.g. an out-of-scope kind) AND this change is still
     // the latest dispatch. A stale 4xx from an earlier overlapping change
     // must not clobber a newer confirmed choice, so it surfaces via onError
     // but reverts nothing. On network/5xx failures the outcome is unknown,
@@ -185,7 +181,7 @@ export async function persistModelSelectionWithConfirm({
  *   - `{ action: 'confirm', copy }`: show the copy in a confirm dialog and
  *     persist only when the user accepts.
  *   - `{ action: 'backend' }`: persist directly; the backend rejects
- *     out-of-scope (gemini) switches with the existing error copy.
+ *     out-of-scope switches with the existing error copy.
  */
 export function planModelSwitch({ fromAgentType, toAgentType, isStarted, modelsDiffer = false, kindUnresolvable = false }) {
   if (!isStarted) return null;

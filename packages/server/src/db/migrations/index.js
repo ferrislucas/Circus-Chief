@@ -260,7 +260,7 @@ export const allMigrations = validateMigrations([
   // --- Widen providers kind CHECK constraint to include 'google' ---
   pr.get('providers-widen-kind-check-google'),
 
-  // --- Seed built-in Google provider + Gemini models ---
+  // --- Historical Google seed migration (no-op) ---
   pr.get('providers-seed-built-in-google'),
 
   // --- Widen providers kind CHECK constraint to include 'meta' ---
@@ -271,7 +271,7 @@ export const allMigrations = validateMigrations([
   pr.get('providers-widen-kind-check-xai'),
   pr.get('providers-seed-built-in-xai'),
 
-  // --- Update expired Gemini Flash Lite preview model to stable GA ---
+  // --- Historical Gemini model update (no-op) ---
   pr.get('providers-update-gemini-flash-lite-model'),
 
   // --- Backfill official OpenAI commit attribution ---
@@ -400,5 +400,25 @@ export const allMigrations = validateMigrations([
 
   // --- Server-derived origin of user-created scheduled follow-ups ---
   s.get('sessions-add-pending_interactive'),
+
   c.get('conversation-fork-runtime-metadata'),
+
+  // Remove unsupported provider records after all schema dependencies exist.
+  {
+    name: 'remove-google-providers',
+    up(db) {
+      db.transaction(() => {
+        for (const [table, column] of [
+          ['session_templates', 'provider_id'],
+          ['project_session_defaults', 'provider_id'],
+          ['kanban_lanes', 'on_enter_provider_id'],
+          ['sessions', 'provider_id'],
+          ['sessions', 'pending_provider_id'],
+        ]) {
+          db.prepare(`UPDATE ${table} SET ${column} = NULL WHERE ${column} IN (SELECT id FROM providers WHERE kind = 'google')`).run();
+        }
+        db.prepare("DELETE FROM providers WHERE kind = 'google'").run();
+      })();
+    },
+  },
 ]);

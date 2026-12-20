@@ -149,6 +149,13 @@ describe('Provider Contracts', () => {
     });
   });
   describe('ProviderKind', () => {
+    it('rejects Google provider requests while allowing custom model names', () => {
+      expect(ProviderKind.safeParse('google').success).toBe(false);
+      expect(CreateProviderRequest.safeParse({ name: 'Google', kind: 'google' }).success).toBe(false);
+      expect(TestConnectionRequest.safeParse({ kind: 'google' }).success).toBe(false);
+      expect(UpdateProviderRequest.safeParse({ kind: 'google' }).success).toBe(false);
+      expect(CreateProviderModelRequest.safeParse({ modelId: 'custom-gemini-name', displayName: 'Custom' }).success).toBe(true);
+    });
     it('accepts "anthropic"', () => {
       expect(ProviderKind.safeParse('anthropic').success).toBe(true);
     });

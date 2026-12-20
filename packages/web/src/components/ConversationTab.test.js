@@ -4607,10 +4607,10 @@ describe('ConversationTab - cross-kind switch confirmation (FRD §4)', () => {
 
   const ANTHROPIC_PID = 'anthropic-xkind';
   const OPENAI_PID = 'openai-xkind';
-  const GOOGLE_PID = 'google-xkind';
+  const META_PID = 'meta-xkind';
   const CLAUDE_MODEL = 'claude-sonnet-xkind';
   const GPT_MODEL = 'gpt-xkind';
-  const GEMINI_MODEL = 'gemini-xkind';
+  const MUSE_MODEL = 'muse-xkind';
   const CONFIRM_COPY =
     'Switch from Claude Code to Codex? Native context is cleared; full text history is passed to the new provider.';
 
@@ -4684,8 +4684,8 @@ describe('ConversationTab - cross-kind switch confirmation (FRD §4)', () => {
           models: [{ id: 'm-gpt', modelId: GPT_MODEL, displayName: 'GPT XK', tier: 'custom' }],
         },
         {
-          id: GOOGLE_PID, name: 'Google XK', kind: 'google',
-          models: [{ id: 'm-gemini', modelId: GEMINI_MODEL, displayName: 'Gemini XK', tier: 'custom' }],
+          id: META_PID, name: 'Meta XK', kind: 'meta',
+          models: [{ id: 'm-muse', modelId: MUSE_MODEL, displayName: 'Muse XK', tier: 'custom' }],
         },
       ],
       fetchProviders: vi.fn().mockResolvedValue(undefined),
@@ -4827,19 +4827,19 @@ describe('ConversationTab - cross-kind switch confirmation (FRD §4)', () => {
     expect(mockSessionsStore.updateSessionModel).toHaveBeenCalledWith('sess-123', GPT_MODEL, OPENAI_PID);
   });
 
-  it('confirming a claude→gemini switch dispatches updateSessionModel', async () => {
+  it('confirming a claude→muse switch dispatches updateSessionModel', async () => {
     const confirm = vi.fn().mockReturnValue(true);
     vi.stubGlobal('confirm', confirm);
 
     const wrapper = mountComponent();
     await flushAll(wrapper);
 
-    await switchPicker(wrapper, GEMINI_MODEL, GOOGLE_PID);
+    await switchPicker(wrapper, MUSE_MODEL, META_PID);
 
     expect(confirm).toHaveBeenCalledWith(
-      'Switch from Claude Code to Gemini? Native context is cleared; full text history is passed to the new provider.',
+      'Switch from Claude Code to Muse? Native context is cleared; full text history is passed to the new provider.',
     );
-    expect(mockSessionsStore.updateSessionModel).toHaveBeenCalledWith('sess-123', GEMINI_MODEL, GOOGLE_PID);
+    expect(mockSessionsStore.updateSessionModel).toHaveBeenCalledWith('sess-123', MUSE_MODEL, META_PID);
     expect(mockUiStore.error).not.toHaveBeenCalled();
   });
 

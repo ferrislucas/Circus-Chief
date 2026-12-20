@@ -17,11 +17,10 @@ import * as modelOps from './providerModelOperations.js';
  * Valid values for `providers.kind`. Maps 1:1 to an agent adapter:
  *   - 'anthropic' → 'claude-code'
  *   - 'openai'    → 'codex'
- *   - 'google'    → 'gemini'
  *   - 'meta'      → 'muse'
  *   - 'xai'       → 'grok-build'
  */
-export const PROVIDER_KINDS = Object.freeze(['anthropic', 'openai', 'google', 'meta', 'xai']);
+export const PROVIDER_KINDS = Object.freeze(['anthropic', 'openai', 'meta', 'xai']);
 
 /**
  * Model tier aliases handled directly by the Claude SDK. These are matched
@@ -37,7 +36,6 @@ export const MODEL_TIER_ALIASES = Object.freeze(['fable', 'opus', 'sonnet', 'hai
 export const AGENT_TYPE_BY_KIND = Object.freeze({
   anthropic: 'claude-code',
   openai: 'codex',
-  google: 'gemini',
   meta: 'muse',
   xai: 'grok-build',
 });

@@ -38,7 +38,7 @@ describe('validateModelId', () => {
   });
 
   it('accepts a retained legacy compatibility row no longer in the live catalog (upgraded DB)', () => {
-    // Models retired from the OPENAI_MODELS/CLAUDE_MODELS/GEMINI_MODELS
+    // Models retired from the OPENAI_MODELS/CLAUDE_MODELS
     // constants entirely (as opposed to merely reclassified `lifecycle:
     // 'older'`) still keep their historical `provider_models` row so
     // existing sessions referencing them keep validating server-side.
