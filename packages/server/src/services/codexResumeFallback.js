@@ -40,7 +40,9 @@ export function prepareCodexReplayRetry({ sessionId, providerQueryParams, agentC
     reason: 'resume_miss',
     message: CONTEXT_REPLAY_RESUME_MISS_MESSAGE,
   });
-  const { resume: _strippedResume, ...optionsWithoutResume } = providerQueryParams?.options ?? {};
+  // The retry is a fresh-thread turn: drop the stale handle together with the
+  // compact resume prompt (FR-27) so it unambiguously receives the full preamble.
+  const { resume: _strippedResume, resumeInstructions: _strippedResumeInstructions, ...optionsWithoutResume } = providerQueryParams?.options ?? {};
   const replayContext = conversationId ? buildConversationContextForContinuation(conversationId) : '';
   const retryPrompt = replayContext + (providerQueryParams?.prompt ?? '');
   return {

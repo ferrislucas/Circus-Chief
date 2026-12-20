@@ -11,7 +11,13 @@ export async function *executeCodexCli(child, queryParams, options) {
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
-  writePromptToStdin(child, composeCliPrompt(options.systemPrompt, queryParams.prompt));
+  // FR-27 prompt modes: a native resume continues Codex's own persistent
+  // thread, so it receives the compact per-turn resumeInstructions (a full
+  // preamble re-appended to the thread would consume context every turn).
+  // A fresh thread — including the replay retry — carries the full preamble.
+  writePromptToStdin(child, options.resume
+    ? composeCliPrompt(options.resumeInstructions, queryParams.prompt)
+    : composeCliPrompt(options.systemPrompt, queryParams.prompt));
   attachStdoutReader(child, state);
   attachStderrReader(child, state);
   attachProcessLifecycleHandlers(child, state, options);
