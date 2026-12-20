@@ -7,6 +7,7 @@ import { allMigrations } from './migrations/index.js';
 import { seedBaselineData } from './seedBaselineData.js';
 import { bootstrapDefaultSessionTemplates } from './bootstrapDefaultSessionTemplates.js';
 import { logger } from '../logger.js';
+import { markFirstInstallPending } from './firstInstallState.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -40,7 +41,10 @@ export class DatabaseManager {
       // A fresh database needs its tables before its baseline data can be
       // seeded. Migrations remain idempotent so the fresh shape and the
       // upgraded shape converge.
-      this.#applySchema();
+      this.#db.transaction(() => {
+        this.#applySchema();
+        markFirstInstallPending(this.#db);
+      })();
       seedBaselineData(this.#db);
       this.#runMigrations();
     } else {
