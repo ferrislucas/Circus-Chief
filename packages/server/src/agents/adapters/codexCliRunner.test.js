@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
-import { Readable } from 'stream';
+import { PassThrough, Readable } from 'stream';
 import { executeCodexCli } from './codexCliRunner.js';
 
 function createMockChild() {
@@ -9,6 +9,20 @@ function createMockChild() {
   child.stderr = new Readable({ read() {} });
   child.kill = vi.fn();
   child.stdin = { end: vi.fn() };
+  return child;
+}
+
+/**
+ * A mock child whose stdio are real duplex streams, so tests can write() and
+ * end() them *after* the process has exited — mirroring Node's contract that
+ * stdio may outlive the 'exit' event.
+ */
+function createPassThroughChild() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.kill = vi.fn();
   return child;
 }
 
@@ -214,5 +228,126 @@ describe('Codex resume misses', () => {
     const error = await result.catch(e => e);
     expect(error.code).toBe('CODEX_CLI_EXIT');
     expect(error.code).not.toBe('CODEX_RESUME_NOT_FOUND');
+  });
+});
+
+describe('stream drain before classification', () => {
+  // Deterministic late-stream coverage (ported from the deleted
+  // codexNativeResume.test.js): the process exits before its final stdout /
+  // stderr bytes arrive, exactly as Node's child-process lifecycle permits.
+
+  it('yields a final answer and usage that arrive after process exit on a resume', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      resume: 'thread-1',
+      startupTimeoutMs: 0,
+    }));
+    child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: 'thread-1' })}\n`);
+    child.emit('exit', 0);
+    setImmediate(() => {
+      child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'late answer' } })}\n`);
+      // Unterminated final line: flushes only when the stream ends.
+      child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }));
+      child.stderr.end();
+    });
+    const events = await result;
+    const assistants = events.filter((e) => e.type === 'assistant');
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0].message.content[0].text).toBe('late answer');
+    expect(events.filter((e) => e.type === 'result')).toEqual([
+      { type: 'result', subtype: 'success', usage: { input_tokens: 12, output_tokens: 4 } },
+    ]);
+  });
+
+  it('yields a final answer that arrives after process exit on a fresh thread', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      startupTimeoutMs: 0,
+    }));
+    child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: 'thread-1' })}\n`);
+    child.emit('exit', 0);
+    setImmediate(() => {
+      child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'late fresh answer' } })}\n`);
+      child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 2 } }));
+      child.stderr.end();
+    });
+    const events = await result;
+    const assistants = events.filter((e) => e.type === 'assistant');
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0].message.content[0].text).toBe('late fresh answer');
+    expect(events.filter((e) => e.type === 'result')).toEqual([
+      { type: 'result', subtype: 'success', usage: { input_tokens: 5, output_tokens: 2 } },
+    ]);
+  });
+
+  it('classifies a missing-thread diagnostic that lands after exit as CODEX_RESUME_NOT_FOUND', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      resume: 'thread-1',
+      startupTimeoutMs: 0,
+    }));
+    child.emit('exit', 1);
+    setImmediate(() => {
+      child.stderr.end('no rollout found for thread id thread-1');
+      child.stdout.end();
+    });
+    await expect(result).rejects.toMatchObject({ code: 'CODEX_RESUME_NOT_FOUND' });
+  });
+
+  it('does not treat a late stdout event after an early stderr match as a resume miss', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      resume: 'thread-1',
+      startupTimeoutMs: 0,
+    }));
+    child.stderr.end('thread not found');
+    await new Promise((resolve) => setImmediate(resolve));
+    child.emit('exit', 1);
+    setImmediate(() => {
+      child.stdout.end(`${JSON.stringify({ type: 'unknown.event' })}\n`);
+    });
+    await expect(result).rejects.toMatchObject({ code: 'CODEX_CLI_EXIT' });
+  });
+
+  it('classifies a failed resume with late stderr and a late event', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      resume: 'thread-1',
+      startupTimeoutMs: 0,
+    }));
+    child.emit('exit', 1);
+    setImmediate(() => {
+      child.stdout.end(`${JSON.stringify({ type: 'thread.started', thread_id: 'thread-1' })}\n`);
+      child.stderr.end('thread not found: late diagnostic');
+    });
+    await expect(result).rejects.toMatchObject({
+      code: 'CODEX_CLI_EXIT',
+      message: expect.stringContaining('thread not found: late diagnostic'),
+    });
+  });
+
+  it('does not hang when a stream stays open after exit', async () => {
+    const child = createPassThroughChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, {
+      model: 'gpt',
+      startupTimeoutMs: 0,
+      streamDrainGraceMs: 50,
+    }));
+    child.emit('exit', 0);
+    setTimeout(() => {
+      child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: 'thread-1' })}\n`);
+      child.stdout.write(`${JSON.stringify({ type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'grace answer' } })}\n`);
+    }, 5);
+    // Neither stream is ever ended: the grace period must end the generator.
+    const events = await result;
+    expect(events.some((e) => e.type === 'system')).toBe(true);
+    const assistants = events.filter((e) => e.type === 'assistant');
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0].message.content[0].text).toBe('grace answer');
   });
 });
