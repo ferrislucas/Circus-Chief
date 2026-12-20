@@ -3,6 +3,7 @@ import { createCodexEventMapper } from './codexEventMapper.js';
 import { composeCliPrompt } from './cliUtils.js';
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30000;
+const DEFAULT_STREAM_DRAIN_GRACE_MS = 5000;
 const KILL_ESCALATION_MS = 2000;
 
 export async function *executeCodexCli(child, queryParams, options) {
@@ -13,7 +14,7 @@ export async function *executeCodexCli(child, queryParams, options) {
   writePromptToStdin(child, composeCliPrompt(options.systemPrompt, queryParams.prompt));
   attachStdoutReader(child, state);
   attachStderrReader(child, state);
-  attachProcessLifecycleHandlers(child, state);
+  attachProcessLifecycleHandlers(child, state, options);
   startStartupTimeoutTimer(child, state, startupTimeoutMs);
 
   try {
@@ -39,6 +40,22 @@ function resolveStartupTimeoutMs(options) {
   return DEFAULT_STARTUP_TIMEOUT_MS;
 }
 
+/**
+ * Resolve the post-exit stream-drain grace, in ms.
+ *
+ * Precedence: explicit `options.streamDrainGraceMs` > `CODEX_CLI_STREAM_DRAIN_GRACE_MS`
+ * env var > default (5s). `0` disables the guard and waits indefinitely.
+ */
+function resolveDrainGraceMs(options) {
+  if (options.streamDrainGraceMs != null) return options.streamDrainGraceMs;
+  const envValue = process.env.CODEX_CLI_STREAM_DRAIN_GRACE_MS;
+  if (envValue != null && envValue !== '') {
+    const parsed = Number(envValue);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return DEFAULT_STREAM_DRAIN_GRACE_MS;
+}
+
 class CliState {
   constructor(model, resume, abortController) {
     this.resume = resume;
@@ -56,6 +73,8 @@ class CliState {
     this.stderrBuffer = '';
     this.startupTimer = null;
     this.receivedFirstEvent = false;
+    this.exitHandled = false;
+    this.drainGraceTimer = null;
   }
 
   assign(patch) {
@@ -145,7 +164,7 @@ function attachStderrReader(child, state) {
   });
 }
 
-function attachProcessLifecycleHandlers(child, state) {
+function attachProcessLifecycleHandlers(child, state, options) {
   child.on('error', (error) => {
     if (error?.code === 'ENOENT') {
       state.failWith(makeCliNotFoundError());
@@ -154,7 +173,44 @@ function attachProcessLifecycleHandlers(child, state) {
     state.failWith(error);
   });
 
-  child.on('exit', (code) => handleChildExit(code, state));
+  // Exit vs close contract (Node): 'exit' only means the process terminated —
+  // its stdio streams may stay open afterwards (e.g. a grandchild that
+  // inherited the pipe, or output that is still in flight). The completion
+  // boundary is stream 'end'/'close', so classification and finalization must
+  // wait for the streams to drain: a final answer or a resume-miss diagnostic
+  // written after 'exit' is real output and must never be dropped or misread.
+  child.on('exit', (code) => handleExitAfterDrain(code, state, child, options));
+}
+
+function handleExitAfterDrain(code, state, child, options) {
+  if (state.exitHandled) return;
+  state.assign({ exitHandled: true });
+  if (state.error) return handleChildExit(code, state);
+  const streams = [child.stdout, child.stderr].filter(
+    (stream) => stream && !stream.readableEnded && !stream.destroyed,
+  );
+  if (streams.length === 0) return handleChildExit(code, state);
+  const graceMs = resolveDrainGraceMs(options);
+  const settle = () => {
+    if (state.drainGraceTimer) {
+      clearTimeout(state.drainGraceTimer);
+      state.assign({ drainGraceTimer: null });
+    }
+    handleChildExit(code, state);
+  };
+  // Hang guard: bound the drain so a stream that never closes (a grandchild
+  // holding the pipe) cannot wedge the generator past the grace period.
+  if (graceMs > 0) {
+    state.assign({ drainGraceTimer: setTimeout(settle, graceMs) });
+  }
+  Promise.all(streams.map(waitForEndOrClose)).then(settle);
+}
+
+function waitForEndOrClose(stream) {
+  return new Promise((resolve) => {
+    stream.once('end', resolve);
+    stream.once('close', resolve);
+  });
 }
 
 function makeCliNotFoundError() {
@@ -282,5 +338,6 @@ function cleanupCli(abortController, state) {
   }
   if (state.killTimer) clearTimeout(state.killTimer);
   if (state.startupTimer) clearTimeout(state.startupTimer);
+  if (state.drainGraceTimer) clearTimeout(state.drainGraceTimer);
   try { state.rl?.close(); } catch { /* ignore */ }
 }

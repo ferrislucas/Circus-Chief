@@ -84,6 +84,10 @@ describe('codexCliRunner startup timeout', () => {
     emitLine(child, { type: 'thread.started', thread_id: 'thread-1' });
     await vi.advanceTimersByTimeAsync(5);
     child.emit('exit', 0);
+    // The exit handler drains stdio before classifying; close the mock streams
+    // the way a real child's stdio closes when the process completes.
+    child.stdout.push(null);
+    child.stderr.push(null);
 
     // Let the remainder of the startup window elapse with no timeout thrown.
     await vi.advanceTimersByTimeAsync(100);
@@ -107,6 +111,8 @@ describe('codexCliRunner startup timeout', () => {
     controller.abort();
     // Simulate the child exiting in response to the SIGTERM from the abort handler.
     child.emit('exit', 0);
+    child.stdout.push(null);
+    child.stderr.push(null);
 
     // Advance well past the startup window; the timer must have been cleared.
     await vi.advanceTimersByTimeAsync(100);
@@ -137,6 +143,8 @@ describe('codexCliRunner startup timeout', () => {
 
     // Settling the child ends the generator and clears timers/listeners.
     child.emit('exit', 0);
+    child.stdout.push(null);
+    child.stderr.push(null);
     await expect(resultPromise).resolves.toBeDefined();
     await vi.advanceTimersByTimeAsync(10000);
     expect(child.kill).toHaveBeenCalledTimes(2);
@@ -157,6 +165,8 @@ describe('codexCliRunner startup timeout', () => {
 
     // Clean up the still-pending generator by ending the child.
     child.emit('exit', 0);
+    child.stdout.push(null);
+    child.stderr.push(null);
     await expect(resultPromise).resolves.toBeDefined();
   });
 });
@@ -175,6 +185,8 @@ describe('Codex resume misses', () => {
     child.stderr.push(stderr);
     await new Promise(resolve => setImmediate(resolve));
     child.emit('exit', 1);
+    child.stdout.push(null);
+    child.stderr.push(null);
     await assertion;
   });
 
@@ -188,6 +200,8 @@ describe('Codex resume misses', () => {
     child.stderr.push('fatal: something else went wrong');
     await new Promise(resolve => setImmediate(resolve));
     child.emit('exit', 1);
+    child.stdout.push(null);
+    child.stderr.push(null);
     await assertion;
   });
 
@@ -200,6 +214,8 @@ describe('Codex resume misses', () => {
     child.stderr.push(stderr);
     await new Promise(resolve => setImmediate(resolve));
     child.emit('exit', 1);
+    child.stdout.push(null);
+    child.stderr.push(null);
     const error = await result.catch(e => e);
     expect(error.code).toBe('CODEX_CLI_EXIT');
     expect(error.message).toContain('>= 0.124.0');
@@ -214,6 +230,8 @@ describe('Codex resume misses', () => {
     child.stderr.push('no rollout found for thread id 123e4567');
     await new Promise(resolve => setImmediate(resolve));
     child.emit('exit', 1);
+    child.stdout.push(null);
+    child.stderr.push(null);
     await assertion;
   });
 
@@ -225,6 +243,8 @@ describe('Codex resume misses', () => {
     child.stderr.push('no rollout found for thread id 123e4567');
     await new Promise(resolve => setImmediate(resolve));
     child.emit('exit', 143);
+    child.stdout.push(null);
+    child.stderr.push(null);
     const error = await result.catch(e => e);
     expect(error.code).toBe('CODEX_CLI_EXIT');
     expect(error.code).not.toBe('CODEX_RESUME_NOT_FOUND');
