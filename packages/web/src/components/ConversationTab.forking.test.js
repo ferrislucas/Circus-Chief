@@ -125,20 +125,6 @@ vi.mock('../composables/useSessionControl.js', () => ({
   })),
 }));
 
-const { cancelDraftSpy } = vi.hoisted(() => ({ cancelDraftSpy: vi.fn() }));
-
-vi.mock('../composables/useDraftSaving.js', () => ({
-  shouldRestoreServerDraft: vi.fn(() => true),
-  useDraftSaving: vi.fn(() => ({
-    saveStatus: ref('idle'),
-    saveError: ref(null),
-    handleInput: vi.fn(),
-    savePendingPrompt: vi.fn(),
-    flush: vi.fn(),
-    cancel: cancelDraftSpy,
-  })),
-}));
-
 vi.mock('../composables/useScheduleStartNow.js', () => ({
   useScheduleStartNow: vi.fn(() => ({ startingNow: ref(false), startScheduledNow: vi.fn().mockResolvedValue(true) })),
 }));
@@ -183,6 +169,7 @@ vi.mock('../composables/useApi.js', () => ({
 
 import ConversationTab from './ConversationTab.vue';
 import { useUiStore } from '../stores/ui.js';
+import { api } from '../composables/useApi.js';
 
 function seedConversations(...conversations) {
   fakeStore.conversations = conversations.map((c, i) => ({ isActive: i === 0, ...c }));
@@ -219,7 +206,6 @@ function mountTab(props = {}, extraStubs = {}) {
 beforeEach(() => {
   setActivePinia(createPinia());
   vi.clearAllMocks();
-  cancelDraftSpy.mockClear();
   fakeStore.messages = [];
   fakeStore.conversations = [];
   fakeStore.activeConversationId = null;
@@ -273,8 +259,8 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
       const { useSessionControl } = await import('../composables/useSessionControl.js');
       expect(useSessionControl().handleSend).not.toHaveBeenCalled();
 
-      // FR-6: fork opens with an empty composer — draft cancelled, input cleared.
-      expect(cancelDraftSpy).toHaveBeenCalled();
+      // FR-6: fork opens with an empty composer — the durable draft is cleared.
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('sess-123', null);
 
       // Native fork toast.
       const uiStore = useUiStore();
@@ -316,6 +302,81 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
         await flushAll(wrapper);
       }
       expect(fakeStore.branchConversation).not.toHaveBeenCalled();
+    });
+
+    it('forking clears the durable draft after the fork succeeds and before the toast (FR-6, AC-3)', async () => {
+      const wrapper = await mountWithMessages();
+      const order = [];
+      fakeStore.branchConversation.mockImplementationOnce(async () => {
+        order.push('branch');
+        return { id: 'fork-1', forkMode: 'native' };
+      });
+      api.updateSessionPendingPrompt.mockImplementationOnce(async (_sessionId, prompt) => {
+        order.push(prompt === null ? 'clear' : 'save');
+        return {};
+      });
+      useUiStore().success.mockImplementationOnce(() => { order.push('toast'); });
+
+      await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
+      await flushAll(wrapper);
+
+      expect(order).toEqual(['branch', 'clear', 'toast']);
+    });
+
+    it('a successful fork synchronizes the session\'s pendingPrompt to null (AC-3)', async () => {
+      const textareaStub = { template: '<textarea class="resizable-textarea" :value="modelValue"></textarea>', props: ['modelValue'] };
+      fakeStore.currentSession = { ...fakeStore.currentSession, pendingPrompt: 'typed draft' };
+      const wrapper = mountTab({}, { ResizableTextarea: textareaStub });
+      await flushAll(wrapper);
+
+      await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
+      await flushAll(wrapper);
+
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('sess-123', null);
+      // Do not depend on the socket round-trip: the local store copy is
+      // synchronized immediately so a remount cannot restore the draft.
+      expect(fakeStore.currentSession.pendingPrompt).toBeNull();
+      expect(wrapper.find('textarea.resizable-textarea').element.value).toBe('');
+    });
+
+    it('does not clear the durable draft when the branch request fails', async () => {
+      const wrapper = await mountWithMessages();
+      api.updateSessionPendingPrompt.mockClear();
+      fakeStore.branchConversation.mockRejectedValueOnce(new Error('Session is busy'));
+
+      await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
+      await flushAll(wrapper);
+
+      expect(useUiStore().error).toHaveBeenCalledWith('Session is busy');
+      expect(api.updateSessionPendingPrompt).not.toHaveBeenCalled();
+    });
+
+    it('a server draft restored into the composer is not restored again after forking (FR-6, AC-3)', async () => {
+      const textareaStub = { template: '<textarea class="resizable-textarea" :value="modelValue"></textarea>', props: ['modelValue'] };
+      seedConversations(rootConversation(), { id: 'conv-2', name: 'Fork', parentConversationId: 'conv-root', sessionId: 'sess-123' });
+      fakeStore.messages = [
+        { id: 'u1', role: 'user', content: 'first question', timestamp: 100 },
+        { id: 'a1', role: 'assistant', content: 'final answer', timestamp: 110 },
+      ];
+      fakeStore.currentSession = { ...fakeStore.currentSession, pendingPrompt: 'typed draft' };
+      const wrapper = mountTab({}, { ResizableTextarea: textareaStub });
+      await flushAll(wrapper);
+      // The saved draft is restored into the composer on mount.
+      expect(wrapper.find('textarea.resizable-textarea').element.value).toBe('typed draft');
+
+      await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
+      await flushAll(wrapper);
+
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('sess-123', null);
+      expect(fakeStore.currentSession.pendingPrompt).toBeNull();
+
+      // A remount (reload / overlay reopen / fork activation) must not
+      // resurrect the discarded draft.
+      wrapper.unmount();
+      const remounted = mountTab({}, { ResizableTextarea: textareaStub });
+      await flushAll(remounted);
+      expect(remounted.find('textarea.resizable-textarea').element.value).toBe('');
+      remounted.unmount();
     });
   });
 

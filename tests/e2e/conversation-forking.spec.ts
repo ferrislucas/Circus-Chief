@@ -290,4 +290,35 @@ test.describe('Conversation Forking', () => {
 
     await pageB.close();
   });
+
+  test("the fork's composer stays empty after reload when the source had a saved draft (FR-6, AC-3)", async ({ page }) => {
+    const { a2 } = await seedMultiTurnConversation(session.id);
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    // Type a draft in the source conversation and wait for the debounced
+    // autosave to persist it onto the session.
+    const composer = page.getByPlaceholder('Send a follow-up message...');
+    await composer.fill('a draft that must not survive the fork');
+    await expect.poll(async () => {
+      const res = await fetch(`${API_URL}/api/sessions/${session.id}`);
+      return (await res.json()).pendingPrompt;
+    }).toBe('a draft that must not survive the fork');
+
+    // Fork from the turn-final message via the UI icon.
+    await page.locator(`[data-message-id="${a2.id}"]`).getByTestId('fork-message-btn').click();
+    await expect(page.getByTestId('conversation-tab')).toHaveCount(2, { timeout: 15000 });
+    await expect(page.getByPlaceholder('Send a follow-up message...')).toHaveValue('', { timeout: 10000 });
+
+    // Reload and reopen the overlay: the discarded draft must not reappear
+    // in the fork's composer, and the session's durable draft must be gone.
+    await page.reload();
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+    await expect(page.getByTestId('conversation-tab')).toHaveCount(2, { timeout: 15000 });
+    await expect(page.getByPlaceholder('Send a follow-up message...')).toHaveValue('', { timeout: 10000 });
+    const res = await fetch(`${API_URL}/api/sessions/${session.id}`);
+    expect((await res.json()).pendingPrompt).toBeNull();
+  });
 });

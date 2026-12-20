@@ -292,6 +292,66 @@ describe('useDraftSaving', () => {
     });
   });
 
+  describe('clear', () => {
+    it('clear() persists a null pending prompt and reports saved', async () => {
+      api.updateSessionPendingPrompt.mockResolvedValue({});
+      const { clear, saveStatus } = createDraftSaving();
+
+      await clear();
+
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledTimes(1);
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('session-123', null);
+      expect(saveStatus.value).toBe('saved');
+    });
+
+    it('clear() waits for an in-flight save before clearing so the stale draft cannot be written back', async () => {
+      let resolveSave;
+      api.updateSessionPendingPrompt.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveSave = resolve; }),
+      );
+      const { savePendingPrompt, clear } = createDraftSaving();
+
+      const saving = savePendingPrompt('stale draft');
+      const clearing = clear();
+
+      // The draft save PATCH is in flight; clear must not issue the null
+      // write until it has finished, or the save could land last and
+      // resurrect the stale draft.
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledTimes(1);
+      expect(api.updateSessionPendingPrompt).not.toHaveBeenCalledWith('session-123', null);
+
+      resolveSave();
+      await saving;
+      await clearing;
+
+      // The null write follows the save and is the last request on the wire.
+      expect(api.updateSessionPendingPrompt).toHaveBeenLastCalledWith('session-123', null);
+    });
+
+    it('clear() discards a pending debounce so it never fires afterwards', async () => {
+      api.updateSessionPendingPrompt.mockResolvedValue({});
+      const { handleInput, clear } = createDraftSaving();
+
+      handleInput({ target: { value: 'draft text' } });
+      await clear();
+      await vi.advanceTimersByTimeAsync(600);
+
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledTimes(1);
+      expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('session-123', null);
+      expect(api.updateSessionPendingPrompt).not.toHaveBeenCalledWith('session-123', 'draft text');
+    });
+
+    it('clear() resolves and records the error when the clear request fails', async () => {
+      api.updateSessionPendingPrompt.mockRejectedValue(new Error('clear failed'));
+      const { clear, saveStatus, saveError } = createDraftSaving();
+
+      // Never throws — the fork already succeeded when clear runs.
+      await expect(clear()).resolves.toBeUndefined();
+      expect(saveStatus.value).toBe('error');
+      expect(saveError.value).toBe('clear failed');
+    });
+  });
+
   describe('debounce stale-closure guard', () => {
     it('should bail the debounce callback when input has changed', async () => {
       const { handleInput } = createDraftSaving();
