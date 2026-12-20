@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 
 const sessionsStore = {
@@ -40,6 +40,17 @@ const replayFork = () => ({ id: 'conv-replay', name: null, parentConversationId:
 function mountTabs(overrides = {}) {
   return mount(ConversationTabs, {
     props: { sessionId: 'sess-1', ...overrides },
+    // Stub <Teleport> so the rename/delete tests keep finding the menu with
+    // wrapper.find: the stub renders teleported content in place.
+    global: { stubs: { teleport: true } },
+  });
+}
+
+// Renders the component WITHOUT the teleport stub — the menu really lands in
+// document.body, which is what the scrollport-escaping tests assert on.
+function mountTabsTeleported(overrides = {}) {
+  return mount(ConversationTabs, {
+    props: { sessionId: 'sess-1', ...overrides },
   });
 }
 
@@ -54,6 +65,12 @@ beforeEach(() => {
   sessionsStore.conversations = [];
   sessionsStore.activeConversationId = null;
   sessionsStore.currentSession = { id: 'sess-1', status: 'waiting' };
+});
+
+afterEach(() => {
+  // Teleported menus mount into the real document.body — clean up between
+  // tests so leaked menus cannot leak into the next assertion.
+  document.body.innerHTML = '';
 });
 
 describe('ConversationTabs', () => {
@@ -304,6 +321,107 @@ describe('ConversationTabs', () => {
       // against the component's compiled style block instead.
       expect(stripStyles).toMatch(/flex-wrap:\s*nowrap/);
       expect(stripStyles).toMatch(/overflow-x:\s*auto/);
+    });
+  });
+
+  describe('menu placement outside the scrollport (FR-12, FR-15, AC-7)', () => {
+    /** Open the ⋯ menu on a really-teleported mount and return the menu element. */
+    async function openTeleportedMenu() {
+      const wrapper = mountTabsTeleported();
+      await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[0].trigger('click');
+      await flushPromises();
+      return { wrapper, menu: document.body.querySelector('[data-testid="conversation-tab-menu"]') };
+    }
+
+    function stubTriggerRect(wrapper, rect) {
+      const trigger = wrapper.find('[data-testid="conversation-tab-menu-btn"]').element;
+      trigger.getBoundingClientRect = () => rect;
+      return trigger;
+    }
+
+    function stubViewport(width, height) {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    }
+
+    it('renders the ⋯ menu outside the horizontally scrolling tab strip (FR-12, FR-15, AC-7)', async () => {
+      const { wrapper, menu } = await openTeleportedMenu();
+
+      expect(menu).toBeTruthy();
+      // The menu is a direct child of body — outside the strip's scrollport.
+      expect(menu.parentElement).toBe(document.body);
+      expect(wrapper.find('.conversation-tab-strip').element.contains(menu)).toBe(false);
+      expect(wrapper.find('[role="tab"]').element.contains(menu)).toBe(false);
+    });
+
+    it('pins the menu to position: fixed with no scrollport-relative offsets', () => {
+      // jsdom does not evaluate scoped component CSS; pin the placement rules
+      // against the component's compiled style block (as the FR-15 test does).
+      expect(stripStyles).toMatch(/\.conversation-tab-menu\s*\{[^}]*position:\s*fixed/);
+      expect(stripStyles).not.toMatch(/top:\s*calc\(100%/);
+    });
+
+    it('positions the menu just below the ⋯ trigger and clamps it inside the viewport', async () => {
+      stubViewport(800, 600);
+      const { wrapper, menu } = await openTeleportedMenu();
+      stubTriggerRect(wrapper, { left: 120, right: 160, top: 20, bottom: 40, width: 40, height: 20 });
+
+      // The listener-driven positioning runs synchronously on open, but the
+      // first paint positions from the (unstubbed) live rect; re-trigger the
+      // listener path the same way a scroll would.
+      wrapper.find('.conversation-tab-strip').element.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+
+      expect(menu.style.top).toBe('44px'); // bottom (40) + margin (4)
+      expect(menu.style.left).toBe('120px');
+    });
+
+    it('flips the menu above the trigger when there is no room below', async () => {
+      stubViewport(800, 600);
+      const { wrapper, menu } = await openTeleportedMenu();
+      stubTriggerRect(wrapper, { left: 120, right: 160, top: 570, bottom: 596, width: 40, height: 26 });
+
+      wrapper.find('.conversation-tab-strip').element.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+
+      expect(Number.parseFloat(menu.style.top)).toBeLessThan(570);
+    });
+
+    it('keeps the open menu anchored when the tab strip or window scrolls', async () => {
+      stubViewport(800, 600);
+      const { wrapper, menu } = await openTeleportedMenu();
+      const trigger = stubTriggerRect(wrapper, { left: 120, right: 160, top: 20, bottom: 40, width: 40, height: 20 });
+      const stripEl = wrapper.find('.conversation-tab-strip').element;
+
+      // Strip scrolls: the anchor moved with it.
+      trigger.getBoundingClientRect = () => ({ left: 90, right: 130, top: 30, bottom: 50, width: 40, height: 20 });
+      stripEl.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+      expect(menu.style.top).toBe('54px');
+      expect(menu.style.left).toBe('90px');
+
+      // Window scrolls: the anchor moved again.
+      trigger.getBoundingClientRect = () => ({ left: 60, right: 100, top: 10, bottom: 30, width: 40, height: 20 });
+      window.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+      expect(menu.style.top).toBe('34px');
+      expect(menu.style.left).toBe('60px');
+    });
+
+    it('closes the teleported menu on an outside click and ignores clicks inside it', async () => {
+      const { wrapper, menu } = await openTeleportedMenu();
+      expect(menu).toBeTruthy();
+
+      // A click inside the menu must not close it (nor commit a rename).
+      menu.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flushPromises();
+      expect(document.body.querySelector('[data-testid="conversation-tab-menu"]')).toBe(menu);
+
+      // An outside click closes it.
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flushPromises();
+      expect(document.body.querySelector('[data-testid="conversation-tab-menu"]')).toBeNull();
+      wrapper.unmount();
     });
   });
 });
