@@ -42,6 +42,7 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
   const saveError = ref('');
   let inputSyncTimer = null;
   let draftSaveTimer = null;
+  let inflightSave = null;
 
   /**
    * Handle textarea input with debounced sync to reactive state and server.
@@ -83,22 +84,30 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
    * @param {string} prompt - The prompt text to save
    */
   async function savePendingPrompt(prompt) {
+    const request = (async () => {
+      try {
+        saveStatus.value = 'saving';
+        saveError.value = '';
+        await api.updateSessionPendingPrompt(getSessionId(), prompt);
+        saveStatus.value = 'saved';
+        // Reset save status after 2 seconds
+        if (draftSaveTimer) clearTimeout(draftSaveTimer);
+        draftSaveTimer = setTimeout(() => {
+          if (saveStatus.value === 'saved') {
+            saveStatus.value = 'saved';
+          }
+        }, 2000);
+      } catch (err) {
+        saveStatus.value = 'error';
+        saveError.value = err.message;
+        console.error('Failed to save pending prompt:', err);
+      }
+    })();
+    inflightSave = request;
     try {
-      saveStatus.value = 'saving';
-      saveError.value = '';
-      await api.updateSessionPendingPrompt(getSessionId(), prompt);
-      saveStatus.value = 'saved';
-      // Reset save status after 2 seconds
-      if (draftSaveTimer) clearTimeout(draftSaveTimer);
-      draftSaveTimer = setTimeout(() => {
-        if (saveStatus.value === 'saved') {
-          saveStatus.value = 'saved';
-        }
-      }, 2000);
-    } catch (err) {
-      saveStatus.value = 'error';
-      saveError.value = err.message;
-      console.error('Failed to save pending prompt:', err);
+      await request;
+    } finally {
+      if (inflightSave === request) inflightSave = null;
     }
   }
 
@@ -150,6 +159,41 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
   }
 
   /**
+   * Durably discard the session's saved draft (FR-6/AC-3): clear pending
+   * debounce timers, wait for any in-flight save to finish, then persist a
+   * null `pendingPrompt` so the server no longer holds the discarded text.
+   *
+   * The ordering is the whole point: the only writer that could resurrect
+   * the draft after our clear is the PATCH carrying the old text, so that
+   * request must be finished before the null write goes out — the server's
+   * last write is always `null`.
+   *
+   * Resolves even when the clear request fails (recorded in `saveStatus` /
+   * `saveError`): callers run this after an operation (e.g. a fork) that has
+   * already succeeded, so there is nothing to propagate.
+   */
+  async function clear() {
+    if (inputSyncTimer) {
+      clearTimeout(inputSyncTimer);
+      inputSyncTimer = null;
+    }
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    try {
+      if (inflightSave) await inflightSave;
+    } catch { /* a failed in-flight save must not block the clear */ }
+    try {
+      await api.updateSessionPendingPrompt(getSessionId(), null);
+      saveStatus.value = 'saved';
+    } catch (err) {
+      saveStatus.value = 'error';
+      saveError.value = err.message;
+    }
+  }
+
+  /**
    * Clean up timers. Should be called on component unmount.
    */
   function cleanup() {
@@ -166,6 +210,7 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
     savePendingPrompt,
     flush,
     cancel,
+    clear,
     cleanup,
   };
 }

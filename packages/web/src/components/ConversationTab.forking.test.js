@@ -324,9 +324,8 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
     });
 
     it('a successful fork synchronizes the session\'s pendingPrompt to null (AC-3)', async () => {
-      const textareaStub = { template: '<textarea class="resizable-textarea" :value="modelValue"></textarea>', props: ['modelValue'] };
+      const wrapper = await mountWithMessages();
       fakeStore.currentSession = { ...fakeStore.currentSession, pendingPrompt: 'typed draft' };
-      const wrapper = mountTab({}, { ResizableTextarea: textareaStub });
       await flushAll(wrapper);
 
       await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
@@ -336,7 +335,6 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
       // Do not depend on the socket round-trip: the local store copy is
       // synchronized immediately so a remount cannot restore the draft.
       expect(fakeStore.currentSession.pendingPrompt).toBeNull();
-      expect(wrapper.find('textarea.resizable-textarea').element.value).toBe('');
     });
 
     it('does not clear the durable draft when the branch request fails', async () => {
@@ -352,30 +350,33 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
     });
 
     it('a server draft restored into the composer is not restored again after forking (FR-6, AC-3)', async () => {
-      const textareaStub = { template: '<textarea class="resizable-textarea" :value="modelValue"></textarea>', props: ['modelValue'] };
       seedConversations(rootConversation(), { id: 'conv-2', name: 'Fork', parentConversationId: 'conv-root', sessionId: 'sess-123' });
       fakeStore.messages = [
         { id: 'u1', role: 'user', content: 'first question', timestamp: 100 },
         { id: 'a1', role: 'assistant', content: 'final answer', timestamp: 110 },
       ];
       fakeStore.currentSession = { ...fakeStore.currentSession, pendingPrompt: 'typed draft' };
-      const wrapper = mountTab({}, { ResizableTextarea: textareaStub });
+      // The real composer renders (script-setup children cannot be stubbed by
+      // name), so the mount-time restore and post-fork empty state are
+      // observable on the actual textarea.
+      const wrapper = mountTab();
       await flushAll(wrapper);
       // The saved draft is restored into the composer on mount.
-      expect(wrapper.find('textarea.resizable-textarea').element.value).toBe('typed draft');
+      expect(wrapper.find('textarea').element.value).toBe('typed draft');
 
       await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
       await flushAll(wrapper);
 
       expect(api.updateSessionPendingPrompt).toHaveBeenCalledWith('sess-123', null);
       expect(fakeStore.currentSession.pendingPrompt).toBeNull();
+      expect(wrapper.find('textarea').element.value).toBe('');
 
       // A remount (reload / overlay reopen / fork activation) must not
       // resurrect the discarded draft.
       wrapper.unmount();
-      const remounted = mountTab({}, { ResizableTextarea: textareaStub });
+      const remounted = mountTab();
       await flushAll(remounted);
-      expect(remounted.find('textarea.resizable-textarea').element.value).toBe('');
+      expect(remounted.find('textarea').element.value).toBe('');
       remounted.unmount();
     });
   });

@@ -238,6 +238,7 @@ const {
   savePendingPrompt,
   flush: flushDraft,
   cancel: cancelDraft,
+  clear: clearDraft,
 } = useDraftSaving({
   input,
   canSendMessage: computed(() => canSendMessage.value),
@@ -710,9 +711,12 @@ const isSessionBusy = computed(() => ['running', 'starting'].includes(sessionsSt
 
 /**
  * FR-2/FR-4: fork from a turn-final message — prompt-free (no modal, no agent
- * dispatch). FR-6: the fork opens with an empty composer (draft cancelled,
- * input and attachments cleared). FR-30: the creation toast reflects the
- * fork's mode (native copy vs transcript replay).
+ * dispatch). FR-6/AC-3: after the fork succeeds the composer is empty both
+ * locally AND durably — the session's saved pending draft is discarded
+ * (cancel → clear inputs → await the server-side clear → synchronize the
+ * local store copy, which must not depend on the session:updated socket
+ * round-trip). FR-30: the creation toast reflects the fork's mode (native
+ * copy vs transcript replay).
  */
 async function handleForkMessage(messageId) {
   const activeConversationId = sessionsStore.activeConversationId;
@@ -723,6 +727,16 @@ async function handleForkMessage(messageId) {
     input.value = '';
     attachedFiles.value = [];
     inputFormRef.value?.clearFiles?.();
+    // Durably discard the saved draft (null PATCH). Never throws; a failure
+    // is logged and must not swallow the fork toast.
+    try {
+      await clearDraft();
+    } catch (err) {
+      console.error('Failed to clear the saved draft after forking:', err);
+    }
+    if (sessionsStore.currentSession?.id === props.sessionId) {
+      sessionsStore.currentSession.pendingPrompt = null;
+    }
     uiStore.success(fork?.forkMode === 'replay' ? REPLAY_FORK_TOAST : NATIVE_FORK_TOAST);
   } catch (err) {
     uiStore.error(err.message);
