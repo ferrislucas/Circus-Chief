@@ -200,6 +200,34 @@ describe('prepareCodexReplayRetry', () => {
       vi.restoreAllMocks();
     }
   });
+
+  it('the replay retry drops resumeInstructions so the fresh thread receives the full preamble', () => {
+    const sessionId = 'no-such-session';
+    const providerQueryParams = {
+      prompt: 'next turn',
+      options: {
+        cwd: tempDir,
+        resume: STALE_THREAD_ID,
+        resumeInstructions: 'PROJECT INSTRUCTIONS',
+        systemPrompt: 'FULL PREAMBLE',
+        model: 'gpt-5.6',
+        abortController: new AbortController(),
+        env: {},
+      },
+    };
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { retryQueryParams } = prepareCodexReplayRetry({ sessionId, providerQueryParams, agentCallMeta: {} });
+      // The retry is unambiguously a fresh-thread turn: no resume handle and
+      // no compact resume prompt — the full preamble must reach it.
+      expect(retryQueryParams.options.resume).toBeUndefined();
+      expect(retryQueryParams.options.resumeInstructions).toBeUndefined();
+      expect(retryQueryParams.options.systemPrompt).toBe('FULL PREAMBLE');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 // ── Integration: the recovery loop inside _executeSession ───────────────────
@@ -267,6 +295,8 @@ describe('Codex resume-miss single-retry recovery (FR-26/FR-29/AC-16)', () => {
       options: {
         cwd: tempDir,
         resume: STALE_THREAD_ID,
+        resumeInstructions: 'PROJECT INSTRUCTIONS',
+        systemPrompt: 'FULL PREAMBLE',
         model: 'gpt-5.6',
         abortController: new AbortController(),
         env: {},
@@ -290,6 +320,10 @@ describe('Codex resume-miss single-retry recovery (FR-26/FR-29/AC-16)', () => {
       expect(agent.execute).toHaveBeenCalledTimes(2);
       const secondCall = agent.execute.mock.calls[1][0];
       expect(secondCall.options.resume).toBeUndefined();
+      // The compact resume prompt is dropped with the stale handle; the full
+      // preamble must reach the fresh thread (FR-27).
+      expect(secondCall.options.resumeInstructions).toBeUndefined();
+      expect(secondCall.options.systemPrompt).toBe('FULL PREAMBLE');
       expect(secondCall.prompt.startsWith('<conversation_history>')).toBe(true);
       expect(secondCall.prompt.endsWith(prompt)).toBe(true);
       // The stale handle is cleared, not replaced with junk.

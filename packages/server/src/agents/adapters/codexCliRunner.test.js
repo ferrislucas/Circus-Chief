@@ -371,3 +371,68 @@ describe('stream drain before classification', () => {
     expect(assistants[0].message.content[0].text).toBe('grace answer');
   });
 });
+
+describe('resume prompt composition (FR-27)', () => {
+  const RESUME_ID = '123e4567-e89b-42d3-a456-426614174000';
+
+  // Complete a successful run the way a real child completes: thread.started,
+  // process exit, then stdio closes.
+  function completeSuccessfully(child) {
+    child.stdout.write(`${JSON.stringify({ type: 'thread.started', thread_id: RESUME_ID })}\n`);
+    child.emit('exit', 0);
+    child.stdout.end();
+    child.stderr.end();
+  }
+
+  function captureStdin(child) {
+    const captured = { stdin: '' };
+    child.stdin.on('data', (chunk) => { captured.stdin += chunk.toString(); });
+    return captured;
+  }
+
+  it('a native resume writes the compact resume instructions and the turn to stdin, never the full preamble', async () => {
+    const child = createPassThroughChild();
+    const captured = captureStdin(child);
+    const result = collectEvents(executeCodexCli(child, { prompt: 'next turn' }, {
+      model: 'gpt',
+      resume: RESUME_ID,
+      startupTimeoutMs: 0,
+      systemPrompt: 'FULL PREAMBLE: POST /canvas and /sessions instructions',
+      resumeInstructions: 'PROJECT INSTRUCTIONS',
+    }));
+    completeSuccessfully(child);
+    await result;
+    expect(captured.stdin).toContain('PROJECT INSTRUCTIONS');
+    expect(captured.stdin).toContain('next turn');
+    expect(captured.stdin).not.toContain('FULL PREAMBLE');
+  });
+
+  it('a native resume without resumeInstructions writes only the new message', async () => {
+    const child = createPassThroughChild();
+    const captured = captureStdin(child);
+    const result = collectEvents(executeCodexCli(child, { prompt: 'next turn' }, {
+      model: 'gpt',
+      resume: RESUME_ID,
+      startupTimeoutMs: 0,
+      systemPrompt: 'must not be repeated',
+    }));
+    completeSuccessfully(child);
+    await result;
+    expect(captured.stdin).toBe('next turn');
+  });
+
+  it('a fresh-thread turn writes the full preamble', async () => {
+    const child = createPassThroughChild();
+    const captured = captureStdin(child);
+    const result = collectEvents(executeCodexCli(child, { prompt: 'first turn' }, {
+      model: 'gpt',
+      startupTimeoutMs: 0,
+      systemPrompt: 'THE PREAMBLE',
+    }));
+    completeSuccessfully(child);
+    await result;
+    expect(captured.stdin).toContain('SYSTEM PROMPT:');
+    expect(captured.stdin).toContain('THE PREAMBLE');
+    expect(captured.stdin).toContain('first turn');
+  });
+});
