@@ -354,6 +354,72 @@ test.describe('Conversation Rename and Delete via Tab Menu', () => {
     expect(renamed).toBeTruthy();
   });
 
+  test('the tab ⋯ menu is fully visible and clickable without scrolling the tab strip (FR-12, FR-15)', async ({ page }) => {
+    await seedConversation(session.id, 'Second Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    await openSessionOverlay(page);
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+
+    // Open the menu, then inspect the real layout BEFORE Playwright can
+    // auto-scroll anything into view.
+    await tabs.nth(1).getByTestId('conversation-tab-menu-btn').click();
+    await expect(page.locator('[role="menu"]')).toBeVisible();
+
+    const layout = await page.evaluate(() => {
+      const strip = document.querySelector('.conversation-tab-strip');
+      const items = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')];
+      const rects = items.map((item) => {
+        const r = item.getBoundingClientRect();
+        return {
+          text: (item.textContent ?? '').trim(),
+          top: r.top,
+          bottom: r.bottom,
+          left: r.left,
+          right: r.right,
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+        };
+      });
+      return {
+        stripScrollHeight: strip?.scrollHeight ?? -1,
+        stripClientHeight: strip?.clientHeight ?? -1,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        items: rects,
+        hitTestTexts: rects.map((r) => (document.elementFromPoint(r.cx, r.cy)?.textContent ?? '').trim()),
+      };
+    });
+
+    // The strip did not become vertically scrollable to reveal the menu:
+    // the menu must live outside the strip's scrollport.
+    expect(layout.stripScrollHeight).toBeLessThanOrEqual(layout.stripClientHeight + 1);
+
+    // Every menu item lies fully inside the viewport.
+    for (const item of layout.items) {
+      expect(item.top).toBeGreaterThanOrEqual(0);
+      expect(item.bottom).toBeLessThanOrEqual(layout.viewportHeight);
+      expect(item.left).toBeGreaterThanOrEqual(0);
+      expect(item.right).toBeLessThanOrEqual(layout.viewportWidth);
+    }
+
+    // The centre of each item hit-tests back to that item (a clipped menu
+    // would resolve to something else).
+    layout.items.forEach((item, i) => {
+      expect(layout.hitTestTexts[i]).toContain(item.text);
+    });
+
+    // Finish the real rename flow through the open menu.
+    await page.getByRole('menuitem').filter({ hasText: 'Rename' }).click();
+    const input = page.getByTestId('conversation-tab-rename-input');
+    await expect(input).toBeVisible();
+    await input.fill('Renamed In Place');
+    await input.press('Enter');
+    await expect(tabs.nth(1)).toContainText('Renamed In Place', { timeout: 10000 });
+  });
+
   test('delete removes the tab and promotes the remaining conversation (FR-12, FR-23, AC-7)', async ({ page }) => {
     await seedConversation(session.id, 'Deletable Conv');
 

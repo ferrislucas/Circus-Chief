@@ -59,28 +59,36 @@
           @blur="commitRename(conversation)"
         >
 
-        <div
-          v-if="menuId === conversation.id && !isSessionBusy"
-          class="conversation-tab-menu"
-          role="menu"
-          @click.stop
-        >
-          <button
-            role="menuitem"
-            class="conversation-tab-menu-item"
-            @click.stop="startRename(conversation)"
+        <Teleport to="body">
+          <!-- FR-12/FR-15/AC-7: the menu lives OUTSIDE the overflow-x tab strip
+               (a scrollport clips absolutely-positioned descendants no matter
+               their z-index), pinned to the ⋯ trigger with position: fixed. -->
+          <div
+            v-if="menuId === conversation.id && !isSessionBusy"
+            :ref="setMenuEl"
+            :style="menuStyle"
+            class="conversation-tab-menu"
+            role="menu"
+            data-testid="conversation-tab-menu"
+            @click.stop
           >
-            Rename
-          </button>
-          <button
-            role="menuitem"
-            class="conversation-tab-menu-item is-danger"
-            :disabled="conversations.length <= 1"
-            @click.stop="removeConversation(conversation)"
-          >
-            Delete
-          </button>
-        </div>
+            <button
+              role="menuitem"
+              class="conversation-tab-menu-item"
+              @click.stop="startRename(conversation)"
+            >
+              Rename
+            </button>
+            <button
+              role="menuitem"
+              class="conversation-tab-menu-item is-danger"
+              :disabled="conversations.length <= 1"
+              @click.stop="removeConversation(conversation)"
+            >
+              Delete
+            </button>
+          </div>
+        </Teleport>
       </button>
     </div>
     <button
@@ -97,7 +105,7 @@
 </template>
 
 <script setup>
-import { computed, ref, nextTick, onUnmounted } from 'vue';
+import { computed, ref, nextTick, onUnmounted, watch } from 'vue';
 import { useInjectedSessionsStore } from '../composables/useOverlayStore.js';
 import { useUiStore } from '../stores/ui.js';
 import { getConversationTabLabel, getReplayTooltip } from '../utils/conversationForkHelpers.js';
@@ -121,12 +129,88 @@ const renameInput = ref(null);
 const tabRefs = new Map();
 const menuBtnRefs = new Map();
 
+// The menu is teleported to <body> (outside the strip's scrollport) and
+// pinned to the ⋯ trigger with fixed coordinates.
+const MENU_VIEWPORT_MARGIN = 4;
+const menuStyle = ref({});
+let menuEl = null;
+
 function setTabRef(id, el) { tabRefs.set(id, el); }
 function setMenuBtnRef(id, el) { menuBtnRefs.set(id, el); }
+function setMenuEl(el) { menuEl = el; }
+
+/**
+ * Fixed coordinates for the teleported menu: just below the ⋯ trigger,
+ * flipped above it when there is no room below (and room above), and
+ * right-clamped inside the viewport with a small margin. Mirrors the
+ * anchoring approach of ActionMenu.vue.
+ */
+function positionMenuBelow(anchorRect, menuElement, viewport) {
+  const style = {
+    top: `${anchorRect.bottom + MENU_VIEWPORT_MARGIN}px`,
+    left: `${anchorRect.left}px`,
+  };
+  const menuRect = menuElement.getBoundingClientRect();
+  const spaceBelow = viewport.height - anchorRect.bottom;
+  if (menuRect.height >= spaceBelow - MENU_VIEWPORT_MARGIN
+      && anchorRect.top > menuRect.height + MENU_VIEWPORT_MARGIN) {
+    style.top = `${Math.max(MENU_VIEWPORT_MARGIN, anchorRect.top - menuRect.height - MENU_VIEWPORT_MARGIN)}px`;
+  }
+  const maxLeft = viewport.width - menuRect.width - MENU_VIEWPORT_MARGIN;
+  if (anchorRect.left > maxLeft) {
+    style.left = `${Math.max(MENU_VIEWPORT_MARGIN, maxLeft)}px`;
+  }
+  return style;
+}
+
+function positionMenu() {
+  if (menuId.value === null) return;
+  const anchor = menuBtnRefs.get(menuId.value);
+  if (!anchor?.getBoundingClientRect || !menuEl) return;
+  menuStyle.value = positionMenuBelow(
+    anchor.getBoundingClientRect(),
+    menuEl,
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+}
+
+function addMenuPositionListeners() {
+  // Capture phase: scroll events do not bubble, so the tab strip's own
+  // horizontal scroll must be caught on the way down. Window-level listeners
+  // cover viewport scrolls and resizes.
+  document.addEventListener('scroll', positionMenu, true);
+  window.addEventListener('scroll', positionMenu);
+  window.addEventListener('resize', positionMenu);
+}
+
+function removeMenuPositionListeners() {
+  document.removeEventListener('scroll', positionMenu, true);
+  window.removeEventListener('scroll', positionMenu);
+  window.removeEventListener('resize', positionMenu);
+}
+
+// All open/close listener management lives here, shared by toggleMenu,
+// closeMenu, startRename and onUnmounted.
+watch(menuId, async (id) => {
+  if (id === null) {
+    document.removeEventListener('click', onDocumentClick);
+    document.removeEventListener('keydown', onDocumentKeydown);
+    removeMenuPositionListeners();
+    return;
+  }
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
+  addMenuPositionListeners();
+  await nextTick();
+  positionMenu();
+});
 
 function onDocumentClick(event) {
   const menuAnchor = menuBtnRefs.get(menuId.value);
   if (menuAnchor?.contains?.(event.target)) return;
+  // The menu is teleported outside this component's tree — ignore clicks
+  // inside it so a menu click can never trigger a stray rename commit.
+  if (menuEl?.contains?.(event.target)) return;
   closeMenu();
   if (editingId.value !== null) commitRenameById(editingId.value);
 }
@@ -141,19 +225,13 @@ function toggleMenu(conversation, event) {
   if (isSessionBusy.value) return;
   if (editingId.value !== null) commitRenameById(editingId.value);
   menuId.value = menuId.value === conversation.id ? null : conversation.id;
-  if (menuId.value !== null) {
-    document.addEventListener('click', onDocumentClick);
-    document.addEventListener('keydown', onDocumentKeydown);
-  } else {
+  if (menuId.value === null) {
     event?.currentTarget?.focus?.();
   }
 }
 
 function closeMenu() {
-  if (menuId.value === null) return;
   menuId.value = null;
-  document.removeEventListener('click', onDocumentClick);
-  document.removeEventListener('keydown', onDocumentKeydown);
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────
@@ -179,9 +257,7 @@ async function createConversation() {
 }
 
 async function startRename(conversation) {
-  menuId.value = null;
-  document.removeEventListener('click', onDocumentClick);
-  document.removeEventListener('keydown', onDocumentKeydown);
+  menuId.value = null; // the menuId watch removes the document listeners
   editingId.value = conversation.id;
   editingName.value = conversation.name ?? '';
   await nextTick();
@@ -241,6 +317,7 @@ function tabTitle(conversation, index) {
 
 onUnmounted(() => {
   closeMenu();
+  removeMenuPositionListeners();
 });
 </script>
 
@@ -324,9 +401,10 @@ onUnmounted(() => {
 }
 
 .conversation-tab-menu {
-  position: absolute;
-  top: calc(100% + 0.25rem);
-  left: 0;
+  /* Fixed + inline coordinates from the ⋯ trigger (see positionMenuBelow):
+     the menu is teleported to body, so scrollport-relative offsets would
+     anchor it to nothing. */
+  position: fixed;
   z-index: 30;
   display: flex;
   flex-direction: column;

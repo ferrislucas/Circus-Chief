@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils';
 
 const sessionsStore = {
   conversations: [],
@@ -40,18 +40,23 @@ const replayFork = () => ({ id: 'conv-replay', name: null, parentConversationId:
 function mountTabs(overrides = {}) {
   return mount(ConversationTabs, {
     props: { sessionId: 'sess-1', ...overrides },
-    // Stub <Teleport> so the rename/delete tests keep finding the menu with
-    // wrapper.find: the stub renders teleported content in place.
-    global: { stubs: { teleport: true } },
   });
 }
 
-// Renders the component WITHOUT the teleport stub — the menu really lands in
-// document.body, which is what the scrollport-escaping tests assert on.
-function mountTabsTeleported(overrides = {}) {
-  return mount(ConversationTabs, {
-    props: { sessionId: 'sess-1', ...overrides },
-  });
+/**
+ * The ⋯ menu is teleported to document.body (outside the strip's scrollport),
+ * so it is NOT reachable through wrapper.find — VTU cannot stub compiler
+ * built-ins like <Teleport>. Query the live menu and wrap the items so the
+ * existing trigger/setValue flows work unchanged.
+ */
+function menuItems() {
+  return [...document.body.querySelectorAll('[role="menuitem"]')].map((el) => new DOMWrapper(el));
+}
+
+async function clickMenuItem(matcher) {
+  const item = menuItems().find((candidate) => candidate.text().includes(matcher));
+  await item?.trigger('click');
+  return item;
 }
 
 function tabsWith(...conversations) {
@@ -179,7 +184,7 @@ describe('ConversationTabs', () => {
     it('opens an inline input prefilled with the current name', async () => {
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await openMenu(wrapper);
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Rename'))?.trigger('click');
+      await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       expect(input.exists()).toBe(true);
       expect(input.element.value).toBe('');
@@ -188,14 +193,14 @@ describe('ConversationTabs', () => {
     it('prefills the inline input with an explicit name', async () => {
       const wrapper = tabsWith(rootConversation(), { id: 'c2', name: 'Experiment', parentConversationId: 'conv-root', isActive: false });
       await openMenu(wrapper, 1);
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Rename'))?.trigger('click');
+      await clickMenuItem('Rename');
       expect(wrapper.find('[data-testid="conversation-tab-rename-input"]').element.value).toBe('Experiment');
     });
 
     it('commits on Enter via renameConversation', async () => {
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await openMenu(wrapper);
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Rename'))?.trigger('click');
+      await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       await input.setValue('  Renamed tab  ');
       await input.trigger('keyup.enter');
@@ -205,7 +210,7 @@ describe('ConversationTabs', () => {
     it('cancels on Escape without calling renameConversation', async () => {
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await openMenu(wrapper);
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Rename'))?.trigger('click');
+      await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       await input.setValue('Renamed tab');
       await input.trigger('keyup.esc');
@@ -217,7 +222,7 @@ describe('ConversationTabs', () => {
       const named = { id: 'c2', name: 'Experiment', parentConversationId: 'conv-root', isActive: false };
       const wrapper = tabsWith(rootConversation(), named);
       await openMenu(wrapper, 1);
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Rename'))?.trigger('click');
+      await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       await input.setValue('   ');
       await input.trigger('blur');
@@ -230,7 +235,7 @@ describe('ConversationTabs', () => {
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1].trigger('click');
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Delete'))?.trigger('click');
+      await clickMenuItem('Delete');
       expect(confirmSpy).toHaveBeenCalled();
       await flushPromises();
       expect(sessionsStore.deleteConversation).toHaveBeenCalledWith('sess-1', 'conv-native');
@@ -242,7 +247,7 @@ describe('ConversationTabs', () => {
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1].trigger('click');
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Delete'))?.trigger('click');
+      await clickMenuItem('Delete');
       expect(sessionsStore.deleteConversation).not.toHaveBeenCalled();
       confirmSpy.mockRestore();
     });
@@ -251,7 +256,7 @@ describe('ConversationTabs', () => {
       // A tab bar with exactly two conversations; deleting one leaves one.
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[0].trigger('click');
-      const deleteItem = wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Delete'));
+      const deleteItem = menuItems().find((item) => item.text().includes('Delete'));
       // With only 2 conversations, deleting either would leave 1 (allowed),
       // so assert the disabling rule via a disabled attribute contract on
       // the single-conversation guard instead.
@@ -263,7 +268,7 @@ describe('ConversationTabs', () => {
       sessionsStore.deleteConversation.mockRejectedValueOnce(new Error('cannot delete'));
       const wrapper = tabsWith(rootConversation(), nativeFork());
       await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1].trigger('click');
-      await wrapper.findAll('[role="menuitem"]').find((item) => item.text().includes('Delete'))?.trigger('click');
+      await clickMenuItem('Delete');
       await flushPromises();
       expect(uiStore.error).toHaveBeenCalledWith('cannot delete');
       confirmSpy.mockRestore();
@@ -325,9 +330,18 @@ describe('ConversationTabs', () => {
   });
 
   describe('menu placement outside the scrollport (FR-12, FR-15, AC-7)', () => {
-    /** Open the ⋯ menu on a really-teleported mount and return the menu element. */
+    /**
+     * Open the ⋯ menu on a mount attached to the real document, so scroll
+     * events dispatched on the strip propagate through document (a detached
+     * mount would swallow them). The menu itself is teleported to body.
+     */
     async function openTeleportedMenu() {
-      const wrapper = mountTabsTeleported();
+      sessionsStore.conversations = [rootConversation(), nativeFork()];
+      sessionsStore.activeConversationId = 'conv-root';
+      const wrapper = mount(ConversationTabs, {
+        props: { sessionId: 'sess-1' },
+        attachTo: document.body,
+      });
       await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[0].trigger('click');
       await flushPromises();
       return { wrapper, menu: document.body.querySelector('[data-testid="conversation-tab-menu"]') };
@@ -352,6 +366,7 @@ describe('ConversationTabs', () => {
       expect(menu.parentElement).toBe(document.body);
       expect(wrapper.find('.conversation-tab-strip').element.contains(menu)).toBe(false);
       expect(wrapper.find('[role="tab"]').element.contains(menu)).toBe(false);
+      wrapper.unmount();
     });
 
     it('pins the menu to position: fixed with no scrollport-relative offsets', () => {
@@ -366,14 +381,13 @@ describe('ConversationTabs', () => {
       const { wrapper, menu } = await openTeleportedMenu();
       stubTriggerRect(wrapper, { left: 120, right: 160, top: 20, bottom: 40, width: 40, height: 20 });
 
-      // The listener-driven positioning runs synchronously on open, but the
-      // first paint positions from the (unstubbed) live rect; re-trigger the
-      // listener path the same way a scroll would.
+      // Re-trigger the listener path the same way a strip scroll would.
       wrapper.find('.conversation-tab-strip').element.dispatchEvent(new Event('scroll'));
       await flushPromises();
 
       expect(menu.style.top).toBe('44px'); // bottom (40) + margin (4)
       expect(menu.style.left).toBe('120px');
+      wrapper.unmount();
     });
 
     it('flips the menu above the trigger when there is no room below', async () => {
@@ -385,6 +399,7 @@ describe('ConversationTabs', () => {
       await flushPromises();
 
       expect(Number.parseFloat(menu.style.top)).toBeLessThan(570);
+      wrapper.unmount();
     });
 
     it('keeps the open menu anchored when the tab strip or window scrolls', async () => {
@@ -406,6 +421,7 @@ describe('ConversationTabs', () => {
       await flushPromises();
       expect(menu.style.top).toBe('34px');
       expect(menu.style.left).toBe('60px');
+      wrapper.unmount();
     });
 
     it('closes the teleported menu on an outside click and ignores clicks inside it', async () => {
