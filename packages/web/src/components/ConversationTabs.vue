@@ -403,9 +403,12 @@ onUnmounted(() => {
 .conversation-tab-menu {
   /* Fixed + inline coordinates from the ⋯ trigger (see positionMenuBelow):
      the menu is teleported to body, so scrollport-relative offsets would
-     anchor it to nothing. */
+     anchor it to nothing. The z-index must clear the session chat overlay's
+     full-screen backdrop (SessionChatOverlay, z-index 1200) — the tabs also
+     render inside that overlay on mobile — while staying below modals
+     (1250) and toasts (1300). */
   position: fixed;
-  z-index: 30;
+  z-index: 1210;
   display: flex;
   flex-direction: column;
   min-width: 8rem;

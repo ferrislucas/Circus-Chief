@@ -420,6 +420,41 @@ test.describe('Conversation Rename and Delete via Tab Menu', () => {
     await expect(tabs.nth(1)).toContainText('Renamed In Place', { timeout: 10000 });
   });
 
+  test('the tab ⋯ menu renders above the mobile session overlay (FR-12, AC-7)', async ({ page }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedConversation(session.id, 'Second Conv');
+
+    await navigateAndWait(page, `/sessions/${session.id}/summary`);
+    // Mobile viewport: the chat opens through the full-screen overlay.
+    await openSessionOverlay(page);
+
+    const tabs = page.getByTestId('conversation-tab');
+    await expect(tabs).toHaveCount(2, { timeout: 10000 });
+    await tabs.nth(1).getByTestId('conversation-tab-menu-btn').click();
+
+    const menu = page.getByTestId('conversation-tab-menu');
+    await expect(menu).toBeVisible();
+
+    // The menu must be the topmost layer at its own centre: the overlay
+    // backdrop (z-index 1200) must not cover it.
+    const hit = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="conversation-tab-menu"]');
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return top?.closest('[data-testid="conversation-tab-menu"]') != null;
+    });
+    expect(hit).toBe(true);
+
+    // The rename flow works through the overlay, proving clickability.
+    await page.getByRole('menuitem').filter({ hasText: 'Rename' }).click();
+    const input = page.getByTestId('conversation-tab-rename-input');
+    await expect(input).toBeVisible();
+    await input.fill('Overlay Renamed');
+    await input.press('Enter');
+    await expect(tabs.nth(1)).toContainText('Overlay Renamed', { timeout: 10000 });
+  });
+
   test('delete removes the tab and promotes the remaining conversation (FR-12, FR-23, AC-7)', async ({ page }) => {
     await seedConversation(session.id, 'Deletable Conv');
 
