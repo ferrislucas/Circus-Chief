@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils';
+import { reactive } from 'vue';
 
-const sessionsStore = {
+const sessionsStore = reactive({
   conversations: [],
   activeConversationId: null,
   currentSession: { id: 'sess-1', status: 'waiting' },
@@ -9,7 +10,7 @@ const sessionsStore = {
   createConversation: vi.fn().mockResolvedValue({ id: 'new-conv', isActive: true }),
   renameConversation: vi.fn().mockImplementation((_s, _c, name) => Promise.resolve({ id: 'x', name })),
   deleteConversation: vi.fn().mockResolvedValue(undefined),
-};
+});
 
 const uiStore = {
   success: vi.fn(),
@@ -79,6 +80,101 @@ afterEach(() => {
 });
 
 describe('ConversationTabs', () => {
+  it('keyboard actions use separate native controls and move focus into the menu', async () => {
+    sessionsStore.conversations = [rootConversation(), nativeFork()];
+    sessionsStore.activeConversationId = 'conv-root';
+    const wrapper = mount(ConversationTabs, { props: { sessionId: 'sess-1' }, attachTo: document.body });
+    const trigger = wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1];
+    expect(trigger.element.tagName).toBe('BUTTON');
+    expect(trigger.element.closest('[role="tab"]')).toBeNull();
+    expect(trigger.attributes('aria-label')).toContain('2nd conversation');
+    expect(trigger.attributes('aria-haspopup')).toBe('menu');
+    await trigger.trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(menuItems()[0].element);
+    expect(sessionsStore.switchConversation).not.toHaveBeenCalled();
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(document.activeElement).toBe(trigger.element);
+    wrapper.unmount();
+  });
+
+  it('navigates the menu, edits once, and restores focus after explicit actions', async () => {
+    sessionsStore.conversations = [rootConversation(), { ...nativeFork(), name: 'Experiment' }];
+    sessionsStore.activeConversationId = 'conv-root';
+    const wrapper = mount(ConversationTabs, { props: { sessionId: 'sess-1' }, attachTo: document.body });
+    const trigger = wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1];
+    await trigger.trigger('click');
+    await flushPromises();
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    expect(document.getElementById(trigger.attributes('aria-controls'))).toBeTruthy();
+    menuItems()[0].element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(menuItems()[1].element);
+    menuItems()[1].element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(document.activeElement).toBe(menuItems()[0].element);
+    await clickMenuItem('Rename');
+    await flushPromises();
+    const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
+    expect(document.activeElement).toBe(input.element);
+    expect(input.element.closest('button')).toBeNull();
+    expect(input.element.selectionStart).toBe(0);
+    expect(input.element.selectionEnd).toBe('Experiment'.length);
+    await input.setValue('Changed');
+    await input.trigger('keydown.enter');
+    await input.trigger('blur');
+    await flushPromises();
+    expect(sessionsStore.renameConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger.element);
+    await trigger.trigger('click');
+    await clickMenuItem('Rename');
+    const cancelled = wrapper.find('[data-testid="conversation-tab-rename-input"]');
+    await cancelled.setValue('Cancelled');
+    await cancelled.trigger('keydown.esc');
+    await cancelled.trigger('blur');
+    await flushPromises();
+    expect(sessionsStore.renameConversation).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger.element);
+    wrapper.unmount();
+  });
+
+  it('restores focus after cancelling deletion', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    sessionsStore.conversations = [rootConversation(), nativeFork()];
+    const wrapper = mount(ConversationTabs, { props: { sessionId: 'sess-1' }, attachTo: document.body });
+    const trigger = wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1];
+    await trigger.trigger('click');
+    await clickMenuItem('Delete');
+    await flushPromises();
+    expect(document.activeElement).toBe(trigger.element);
+    expect(sessionsStore.deleteConversation).not.toHaveBeenCalled();
+    wrapper.unmount();
+    confirmSpy.mockRestore();
+  });
+
+  it.each([2, 3])('focuses a surviving control after deletion from %i conversations', async (count) => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const chat = document.createElement('div');
+    chat.className = 'conversation-tab';
+    const composer = document.createElement('textarea');
+    chat.appendChild(composer);
+    document.body.appendChild(chat);
+    sessionsStore.conversations = [rootConversation(), nativeFork(), replayFork()].slice(0, count);
+    sessionsStore.activeConversationId = 'conv-native';
+    const wrapper = mount(ConversationTabs, { props: { sessionId: 'sess-1' }, attachTo: chat });
+    sessionsStore.deleteConversation.mockImplementationOnce(async () => {
+      sessionsStore.conversations = sessionsStore.conversations.filter((c) => c.id !== 'conv-native');
+      sessionsStore.activeConversationId = 'conv-root';
+    });
+    await wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')[1].trigger('click');
+    await clickMenuItem('Delete');
+    await flushPromises();
+    expect(document.activeElement).toBe(count === 2 ? composer : wrapper.find('[data-testid="conversation-tab-menu-btn"]').element);
+    expect(sessionsStore.activeConversationId).toBe('conv-root');
+    wrapper.unmount();
+    chat.remove();
+    confirmSpy.mockRestore();
+  });
+
   describe('zero-clutter default (FR-10, AC-4)', () => {
     it('renders nothing with zero conversations', () => {
       const wrapper = tabsWith();
@@ -116,7 +212,7 @@ describe('ConversationTabs', () => {
       const wrapper = tabsWith(rootConversation(), nativeFork());
       const tabs = wrapper.findAll('[role="tab"]');
       expect(tabs[0].attributes('aria-selected')).toBe('true');
-      expect(tabs[0].classes().join(' ')).toMatch(/active/);
+      expect(tabs[0].element.closest('[data-testid="conversation-tab-group"]').className).toMatch(/active/);
       expect(tabs[1].attributes('aria-selected')).toBe('false');
     });
   });
@@ -203,7 +299,7 @@ describe('ConversationTabs', () => {
       await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       await input.setValue('  Renamed tab  ');
-      await input.trigger('keyup.enter');
+      await input.trigger('keydown.enter');
       expect(sessionsStore.renameConversation).toHaveBeenCalledWith('sess-1', 'conv-root', 'Renamed tab');
     });
 
@@ -213,7 +309,7 @@ describe('ConversationTabs', () => {
       await clickMenuItem('Rename');
       const input = wrapper.find('[data-testid="conversation-tab-rename-input"]');
       await input.setValue('Renamed tab');
-      await input.trigger('keyup.esc');
+      await input.trigger('keydown.esc');
       expect(sessionsStore.renameConversation).not.toHaveBeenCalled();
       expect(wrapper.find('[data-testid="conversation-tab-rename-input"]').exists()).toBe(false);
     });
@@ -308,6 +404,9 @@ describe('ConversationTabs', () => {
       expect(wrapper.find('[data-testid="conversation-tab-new-btn"]').attributes('disabled')).toBeDefined();
       for (const menuBtn of wrapper.findAll('[data-testid="conversation-tab-menu-btn"]')) {
         expect(menuBtn.attributes('aria-disabled')).toBe('true');
+        expect(menuBtn.attributes('disabled')).toBeDefined();
+        await menuBtn.trigger('click');
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
       }
 
       await wrapper.findAll('[role="tab"]')[1].trigger('click');

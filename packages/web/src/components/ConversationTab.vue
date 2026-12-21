@@ -1,6 +1,7 @@
 <template>
   <div
     class="conversation-tab"
+    tabindex="-1"
     :class="{ 'connection-stale': isStale }"
   >
     <!-- Stale content badge -->

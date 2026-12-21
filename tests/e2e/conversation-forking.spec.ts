@@ -111,6 +111,56 @@ test.describe('Conversation Forking', () => {
     await cleanupCreatedResources();
   });
 
+  for (const surface of ['page', 'overlay'] as const) {
+    test(`keyboard rename and delete on the ${surface}`, async ({ page }) => {
+      if (surface === 'overlay') await page.setViewportSize({ width: 600, height: 800 });
+      const { conversationId, a2 } = await seedMultiTurnConversation(session.id);
+      await forkViaApi(session.id, conversationId, a2.id);
+      await navigateAndWait(page, `/sessions/${session.id}/${surface === 'page' ? 'chat' : 'summary'}`);
+      if (surface === 'overlay') await openSessionOverlay(page);
+      const trigger = page.getByTestId('conversation-tab-menu-btn').last();
+      await expect(trigger).toHaveJSProperty('tagName', 'BUTTON');
+      for (let i = 0; i < 100 && !(await trigger.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(trigger).toBeFocused();
+      const outline = await trigger.evaluate((el) => getComputedStyle(el).outlineStyle);
+      expect(outline).not.toBe('none');
+      await page.keyboard.press('Enter');
+      const rename = page.getByRole('menuitem', { name: 'Rename' });
+      await expect(rename).toBeFocused();
+      const menuBox = await page.getByRole('menu').boundingBox();
+      expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+      expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await page.keyboard.press('Escape');
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('conversation-tab-new-btn')).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(rename).toBeFocused();
+      await page.keyboard.press('Enter');
+      const input = page.getByTestId('conversation-tab-rename-input');
+      await expect(input).toBeFocused();
+      await page.keyboard.insertText('Keyboard fork');
+      await page.keyboard.press('Enter');
+      await expect(trigger).toBeFocused();
+      await expect(page.getByTestId('conversation-tab').last()).toContainText('Keyboard fork');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ArrowDown');
+      await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+      page.once('dialog', (dialog) => dialog.dismiss());
+      await page.keyboard.press('Enter');
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press('Space');
+      await page.keyboard.press('ArrowDown');
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('conversation-tabs')).toHaveCount(0);
+      await expect(page.getByPlaceholder('Send a follow-up message...')).toBeFocused();
+    });
+  }
+
   test('fork icons appear only on turn-final assistant messages and fork immediately (AC-1, AC-2, AC-3)', async ({ page }) => {
     const { conversationId, a1a, a1b, a2 } = await seedMultiTurnConversation(session.id);
 
@@ -271,7 +321,7 @@ test.describe('Conversation Forking', () => {
     await expect(pageB.getByTestId('replay-context-notice')).toBeVisible({ timeout: 15000 });
 
     // A renames the fork via the tab menu; B's label updates live.
-    const forkTabA = pageA.getByTestId('conversation-tab').nth(1);
+    const forkTabA = pageA.getByTestId('conversation-tab-group').nth(1);
     await forkTabA.getByTestId('conversation-tab-menu-btn').click();
     await pageA.getByRole('menuitem').filter({ hasText: 'Rename' }).click();
     const renameInput = pageA.getByTestId('conversation-tab-rename-input');

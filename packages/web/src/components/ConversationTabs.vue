@@ -1,50 +1,62 @@
 <template>
   <div
     v-if="conversations.length >= 2"
+    ref="tabsRoot"
     class="conversation-tabs"
     data-testid="conversation-tabs"
     role="tablist"
     aria-label="Conversations"
   >
     <div class="conversation-tab-strip">
-      <button
+      <div
         v-for="(conversation, index) in conversations"
         :key="conversation.id"
-        :ref="(el) => setTabRef(conversation.id, el)"
-        role="tab"
-        :aria-selected="conversation.id === activeConversationId"
-        :disabled="isSessionBusy"
-        data-testid="conversation-tab"
         class="conversation-tab-pill"
-        :class="{ 'is-active': conversation.id === activeConversationId }"
-        :title="tabTitle(conversation, index)"
-        @click="selectConversation(conversation)"
+        :class="{ 'is-active': conversation.id === activeConversationId, 'is-disabled': isSessionBusy }"
+        data-testid="conversation-tab-group"
       >
-        <span class="conversation-tab-label">{{ labelFor(conversation, index) }}</span>
-        <span
-          v-if="conversation.parentConversationId"
-          class="conversation-tab-glyph"
-          data-testid="conversation-tab-branch-icon"
-          title="Forked from another conversation"
-          aria-hidden="true"
-        >⑂</span>
-        <span
-          v-if="conversation.forkMode === 'replay'"
-          class="conversation-tab-glyph is-replay"
-          data-testid="conversation-tab-replay-icon"
-          :title="getReplayTooltip(conversation)"
-          aria-hidden="true"
-        >↺</span>
-        <span
+        <button
+          :ref="(el) => setTabRef(conversation.id, el)"
+          type="button"
+          role="tab"
+          :aria-selected="conversation.id === activeConversationId"
+          :disabled="isSessionBusy"
+          data-testid="conversation-tab"
+          class="conversation-tab-select"
+          :title="tabTitle(conversation, index)"
+          @click="selectConversation(conversation)"
+        >
+          <span class="conversation-tab-label">{{ labelFor(conversation, index) }}</span>
+          <span
+            v-if="conversation.parentConversationId"
+            class="conversation-tab-glyph"
+            data-testid="conversation-tab-branch-icon"
+            title="Forked from another conversation"
+            aria-hidden="true"
+          >⑂</span>
+          <span
+            v-if="conversation.forkMode === 'replay'"
+            class="conversation-tab-glyph is-replay"
+            data-testid="conversation-tab-replay-icon"
+            :title="getReplayTooltip(conversation)"
+            aria-hidden="true"
+          >↺</span>
+        </button>
+        <button
           :ref="(el) => setMenuBtnRef(conversation.id, el)"
           data-testid="conversation-tab-menu-btn"
           class="conversation-tab-menu-btn"
-          role="button"
-          tabindex="-1"
+          type="button"
+          :disabled="isSessionBusy"
           :aria-disabled="isSessionBusy"
-          aria-label="Conversation actions"
+          :aria-label="`Actions for ${labelFor(conversation, index)}`"
+          aria-haspopup="menu"
+          :aria-expanded="menuId === conversation.id"
+          :aria-controls="menuId === conversation.id ? menuElementId(conversation.id) : undefined"
           @click.stop="toggleMenu(conversation, $event)"
-        >⋯</span>
+        >
+          ⋯
+        </button>
 
         <input
           v-if="editingId === conversation.id"
@@ -54,8 +66,8 @@
           class="conversation-tab-rename-input"
           :aria-label="`Rename ${labelFor(conversation, index)}`"
           @click.stop
-          @keyup.enter="commitRename(conversation)"
-          @keyup.esc="cancelRename"
+          @keydown.enter.prevent="commitRename(conversation, true)"
+          @keydown.esc.stop.prevent="cancelRename(true)"
           @blur="commitRename(conversation)"
         >
 
@@ -65,12 +77,14 @@
                their z-index), pinned to the ⋯ trigger with position: fixed. -->
           <div
             v-if="menuId === conversation.id && !isSessionBusy"
+            :id="menuElementId(conversation.id)"
             :ref="setMenuEl"
             :style="menuStyle"
             class="conversation-tab-menu"
             role="menu"
             data-testid="conversation-tab-menu"
             @click.stop
+            @keydown="onMenuKeydown"
           >
             <button
               role="menuitem"
@@ -89,7 +103,7 @@
             </button>
           </div>
         </Teleport>
-      </button>
+      </div>
     </div>
     <button
       class="conversation-tab-new"
@@ -105,7 +119,7 @@
 </template>
 
 <script setup>
-import { computed, ref, nextTick, onUnmounted, watch } from 'vue';
+import { computed, ref, nextTick, onUnmounted, watch, useId } from 'vue';
 import { useInjectedSessionsStore } from '../composables/useOverlayStore.js';
 import { useUiStore } from '../stores/ui.js';
 import { getConversationTabLabel, getReplayTooltip } from '../utils/conversationForkHelpers.js';
@@ -126,6 +140,9 @@ const menuId = ref(null);
 const editingId = ref(null);
 const editingName = ref('');
 const renameInput = ref(null);
+const tabsRoot = ref(null);
+const instanceId = useId();
+const menuElementId = (id) => `${instanceId}-conversation-menu-${id}`;
 const tabRefs = new Map();
 const menuBtnRefs = new Map();
 
@@ -203,6 +220,7 @@ watch(menuId, async (id) => {
   addMenuPositionListeners();
   await nextTick();
   positionMenu();
+  if (menuId.value === id) menuEl?.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
 });
 
 function onDocumentClick(event) {
@@ -217,8 +235,30 @@ function onDocumentClick(event) {
 
 function onDocumentKeydown(event) {
   if (event.key !== 'Escape') return;
+  event.preventDefault();
+  const trigger = menuBtnRefs.get(menuId.value);
   closeMenu();
-  if (editingId.value !== null) cancelRename();
+  trigger?.focus();
+}
+
+function onMenuKeydown(event) {
+  const items = [...menuEl.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    onDocumentKeydown(event);
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const offset = event.key === 'ArrowDown' ? 1 : -1;
+    items[(items.indexOf(document.activeElement) + offset + items.length) % items.length]?.focus();
+  } else if (event.key === 'Tab') {
+    event.preventDefault();
+    const trigger = menuBtnRefs.get(menuId.value);
+    const focusable = [...document.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !menuEl.contains(el) && el.getClientRects().length);
+    const index = focusable.indexOf(trigger);
+    const target = focusable[index + (event.shiftKey ? -1 : 1)];
+    closeMenu();
+    target?.focus();
+  }
 }
 
 function toggleMenu(conversation, event) {
@@ -265,14 +305,17 @@ async function startRename(conversation) {
   renameInput.value?.[0]?.select?.();
 }
 
-function cancelRename() {
+function cancelRename(restoreFocus = false) {
+  const id = editingId.value;
   editingId.value = null;
   editingName.value = '';
+  if (restoreFocus) nextTick(() => menuBtnRefs.get(id)?.focus());
 }
 
-function commitRename(conversation) {
+function commitRename(conversation, restoreFocus = false) {
   if (editingId.value !== conversation.id) return;
   commitRenameById(conversation.id);
+  if (restoreFocus) nextTick(() => menuBtnRefs.get(conversation.id)?.focus());
 }
 
 function commitRenameById(conversationId) {
@@ -296,12 +339,25 @@ async function removeConversation(conversation) {
   const label = conversations.value.indexOf(conversation) >= 0
     ? getConversationTabLabel(conversation, conversations.value.indexOf(conversation), conversations.value)
     : 'this conversation';
-  if (!window.confirm(`Delete conversation "${label}"? Its messages will be removed.`)) return;
+  if (!window.confirm(`Delete conversation "${label}"? Its messages will be removed.`)) {
+    await nextTick();
+    menuBtnRefs.get(conversation.id)?.focus();
+    return;
+  }
+  const chat = tabsRoot.value?.closest('.conversation-tab');
   try {
     await sessionsStore.deleteConversation(props.sessionId, conversation.id);
     uiStore.success('Conversation deleted.');
+    await nextTick();
+    if (conversations.value.length >= 2) {
+      menuBtnRefs.get(activeConversationId.value)?.focus();
+    } else {
+      (chat?.querySelector('textarea:not(:disabled)') || chat)?.focus();
+    }
   } catch (error) {
     uiStore.error(error.message);
+    await nextTick();
+    menuBtnRefs.get(conversation.id)?.focus();
   }
 }
 
@@ -356,7 +412,7 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.conversation-tab-pill:hover:not(:disabled) {
+.conversation-tab-pill:hover:not(.is-disabled) {
   color: rgb(229 231 235);
   border-color: rgb(75 85 99);
 }
@@ -367,9 +423,25 @@ onUnmounted(() => {
   background: rgb(17 24 39);
 }
 
-.conversation-tab-pill:disabled {
+.conversation-tab-pill.is-disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.conversation-tab-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.conversation-tab-select:focus-visible,
+.conversation-tab-menu-btn:focus-visible,
+.conversation-tab-menu-item:focus-visible {
+  outline: 2px solid rgb(34 211 238);
+  outline-offset: 2px;
 }
 
 .conversation-tab-label {

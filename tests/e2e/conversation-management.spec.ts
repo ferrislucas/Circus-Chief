@@ -325,7 +325,7 @@ test.describe('Conversation Rename and Delete via Tab Menu', () => {
   async function openTabMenu(page: any, tabIndex: number) {
     const tabs = page.getByTestId('conversation-tab');
     await expect(tabs).toHaveCount(2, { timeout: 10000 });
-    await tabs.nth(tabIndex).getByTestId('conversation-tab-menu-btn').click();
+    await page.getByTestId('conversation-tab-group').nth(tabIndex).getByTestId('conversation-tab-menu-btn').click();
     const menu = page.getByRole('menuitem');
     await expect(menu).toHaveCount(2);
     return menu;
@@ -365,7 +365,7 @@ test.describe('Conversation Rename and Delete via Tab Menu', () => {
 
     // Open the menu, then inspect the real layout BEFORE Playwright can
     // auto-scroll anything into view.
-    await tabs.nth(1).getByTestId('conversation-tab-menu-btn').click();
+    await page.getByTestId('conversation-tab-group').nth(1).getByTestId('conversation-tab-menu-btn').click();
     await expect(page.locator('[role="menu"]')).toBeVisible();
 
     const layout = await page.evaluate(() => {
@@ -431,7 +431,7 @@ test.describe('Conversation Rename and Delete via Tab Menu', () => {
 
     const tabs = page.getByTestId('conversation-tab');
     await expect(tabs).toHaveCount(2, { timeout: 10000 });
-    await tabs.nth(1).getByTestId('conversation-tab-menu-btn').click();
+    await page.getByTestId('conversation-tab-group').nth(1).getByTestId('conversation-tab-menu-btn').click();
 
     const menu = page.getByTestId('conversation-tab-menu');
     await expect(menu).toBeVisible();
