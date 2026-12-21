@@ -243,19 +243,21 @@ async function saveToggle({ line, base, next, sessionId, itemId }) {
   }
 }
 
-// Watch the item's id to handle both initial load AND version switching.
-// Cannot watch just a `needsContent` computed because switching between two
-// content-less versions keeps needsContent=true — Vue watchers don't fire
-// when the value doesn't change.
-watch(() => props.item.id, async () => {
+// List refreshes can replace an item with a metadata-only copy of the same
+// version, so watch the object as well as handling version switches.
+let contentLoadGeneration = 0;
+watch(() => props.item, async () => {
+  const generation = ++contentLoadGeneration;
   const item = props.item;
   if (item.content === undefined && item.data === undefined) {
     contentLoading.value = true;
     try {
       await canvasStore.fetchItemContent(props.sessionId, item.filename, item.id);
     } finally {
-      contentLoading.value = false;
+      if (generation === contentLoadGeneration) contentLoading.value = false;
     }
+  } else {
+    contentLoading.value = false;
   }
 }, { immediate: true });
 
