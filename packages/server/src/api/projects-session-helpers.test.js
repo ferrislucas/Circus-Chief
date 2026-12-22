@@ -37,6 +37,9 @@ vi.mock('../database.js', () => ({
     getById: vi.fn(() => null),
     getProviderMetadataByModelId: vi.fn(() => null),
     getProviderByModelId: vi.fn(() => null),
+    // The implicit system-default policy reads the live catalog; an empty
+    // facade resolves to null (no usable default) in these unit tests.
+    getAll: vi.fn(() => []),
   },
 }));
 

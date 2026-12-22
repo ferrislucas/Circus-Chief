@@ -41,7 +41,7 @@ export class TierIdentityError extends Error {
  * @param {string|null} modelId
  * @returns {string|null} One of TIER_IDENTITY_ERROR_CODES, or null when valid.
  */
-export function describeIdentityProblem(providerId, modelId) {
+export function describePairProblem(providerId, modelId) {
   if (!providerId || !modelId) return TIER_IDENTITY_ERROR_CODES.MODEL_MISSING;
   const provider = modelProviders.getById(providerId);
   if (!provider) return TIER_IDENTITY_ERROR_CODES.PROVIDER_MISSING;
@@ -65,7 +65,7 @@ export function describeIdentityProblem(providerId, modelId) {
  * @throws {TierIdentityError}
  */
 export function validateExactTierMember(providerId, modelId) {
-  const code = describeIdentityProblem(providerId, modelId);
+  const code = describePairProblem(providerId, modelId);
   if (!code) return { providerId, modelId };
   throw new TierIdentityError({
     code,
@@ -83,8 +83,19 @@ export function validateExactTierMember(providerId, modelId) {
  * @returns {boolean}
  */
 export function isExactTierMemberValid(providerId, modelId) {
-  return describeIdentityProblem(providerId, modelId) === null;
+  return describePairProblem(providerId, modelId) === null;
 }
+
+/**
+ * Back-compat alias: the tier-identity problem rule is shared with concrete
+ * (non-tier) pair availability (see concreteModelAvailability.js), so the
+ * "identity" name is now generic. Kept as an alias so tier callers and
+ * tests stay stable.
+ * @param {string|null} providerId
+ * @param {string|null} modelId
+ * @returns {string|null}
+ */
+export const describeIdentityProblem = describePairProblem;
 
 /**
  * Fail-closed guard for the standard start path: a `tier::` reference must
