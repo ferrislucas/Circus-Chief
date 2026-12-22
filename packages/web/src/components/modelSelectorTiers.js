@@ -1,3 +1,5 @@
+import { resolveImplicitDefault, isTierRef } from '@circuschief/shared';
+
 /**
  * The single shared "is this tier a submittable selection" predicate. The
  * selector's visible set (`tiersWithMembers`) and the save-path guard
@@ -52,19 +54,8 @@ export function normalizeModelProviderPair(model, providerId) {
 }
 
 /**
- * Shared default-model resolver: the first enabled model of the first
- * enabled Claude-Code-kind provider (built-in preferred, `sonnet`-tier model
- * preferred within the provider). Extracted from ModelSelector's
- * `defaultModel` so session init paths resolve the same fallback instead of
- * hardcoding a legacy `'sonnet'` literal that may not exist in the catalog.
- * Returns a concrete model id, or null when no provider qualifies.
- */
-/**
- * Mirror of ModelSelector's `agentTypeFor` mapping: only Claude-Code-kind
- * providers (Anthropic, plus legacy rows with a missing `kind`) qualify for
- * the implicit default. Kept here so the resolver and any future
- * default-selection callers share one predicate instead of scattering kind
- * checks across session-init paths.
+ * Mirror of ModelSelector's `agentTypeFor` mapping: the kind → agent label
+ * mapping shared by the selector and default-resolution callers.
  */
 export function agentTypeForProvider(provider) {
   if (provider?.kind === 'openai') return 'codex';
@@ -73,16 +64,49 @@ export function agentTypeForProvider(provider) {
   return 'claude-code';
 }
 
-export function resolveDefaultModelId(providers = []) {
-  const candidates = (providers || []).filter(
-    (provider) => agentTypeForProvider(provider) === 'claude-code' && provider?.enabled !== false
+/** The human label for a provider's agent kind (optgroup headers, chips). */
+export function agentLabelForProvider(provider) {
+  const type = agentTypeForProvider(provider);
+  if (type === 'codex') return 'Codex';
+  if (type === 'muse') return 'Muse';
+  if (type === 'grok-build') return 'Grok Build';
+  return 'Claude Code';
+}
+
+/**
+ * The single "does this provider expose a submittable concrete model"
+ * predicate (ModelSelector's setup-help guidance): enabled, not marked
+ * unavailable (web display-layer only), and not a serialized tier binding.
+ * @param {Object} provider
+ * @returns {boolean}
+ */
+export function providerHasSelectableModels(provider) {
+  return (provider.models || []).some(
+    (model) => model.enabled !== false && model.unavailable !== true && !model.modelId?.startsWith('tier::')
   );
-  if (candidates.length === 0) return null;
-  const preferred = candidates.find((provider) => provider.isBuiltIn) || candidates[0];
-  const enabledModels = (preferred?.models || []).filter((model) => model?.enabled !== false);
-  if (enabledModels.length === 0) return null;
-  const sonnet = enabledModels.find((model) => model.tier === 'sonnet');
-  return (sonnet || enabledModels[0]).modelId || null;
+}
+
+/**
+ * The implicit default as an atomic (modelId, providerId) pair, delegated to
+ * the shared policy in @circuschief/shared so the selector, the new-session
+ * form, and server-side session creation resolve the SAME usable choice
+ * (FRD 8: Anthropic → OpenAI → Meta → xAI, skipping disabled providers and
+ * providers without selectable models — including detected xAI with an
+ * empty catalog). Returns null when nothing qualifies.
+ * @param {Array<Object>} [providers]
+ * @returns {{ modelId: string, providerId: string } | null}
+ */
+export function resolveDefaultModelPair(providers = []) {
+  return resolveImplicitDefault(providers);
+}
+
+/**
+ * Convenience wrapper: just the default model id, or null.
+ * @param {Array<Object>} [providers]
+ * @returns {string|null}
+ */
+export function resolveDefaultModelId(providers = []) {
+  return resolveImplicitDefault(providers)?.modelId ?? null;
 }
 
 export function tierDisplayName(modelValue, tiersStore) {
@@ -109,4 +133,43 @@ export function tierDisplayTitle(modelValue, tiersStore, stale) {
   }
   const memberCount = tier.members?.length ?? 0;
   return `Model tier "${tier.name}" — ${memberCount} member${memberCount !== 1 ? 's' : ''}`;
+}
+
+/**
+ * Hide a custom provider's models that already appear on a built-in provider
+ * (duplicate-model-id dedup for built-in optgroups).
+ * @param {Object} provider
+ * @param {Set<string>} customModelIds
+ * @returns {Object}
+ */
+export function withCustomModelsHidden(provider, customModelIds) {
+  return {
+    ...provider,
+    models: (provider.models || []).filter((model) => !customModelIds.has(model.modelId)),
+  };
+}
+
+/**
+ * Disabled choices stay valid for historical sessions, but are hidden from
+ * new selections. Explicit preservation either keeps a session usable or
+ * renders a configuration form's stored choice as read-only.
+ * @param {Object} provider
+ * @param {Set<string>} keepModelIds
+ * @param {boolean} [markPreservedUnavailable]
+ * @returns {Object}
+ */
+export function withDisabledModelsHidden(provider, keepModelIds, markPreservedUnavailable = false) {
+  return {
+    ...provider,
+    models: (provider.models || [])
+      // Defense in depth for an old/corrupt provider catalog: this value is a
+      // serialized tier binding, never a selectable concrete model id.
+      .filter((model) => !isTierRef(model.modelId))
+      .filter((model) => model.enabled !== false || keepModelIds.has(model.modelId))
+      .map((model) => (
+        markPreservedUnavailable && model.enabled === false && keepModelIds.has(model.modelId)
+          ? { ...model, unavailable: true }
+          : model
+      )),
+  };
 }

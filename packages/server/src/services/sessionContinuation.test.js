@@ -158,6 +158,22 @@ describe('sessionContinuation — tier ref resolution on continue (Fix 1)', () =
     expect(capturedQueryParams).toHaveLength(0);
   });
 
+  it('refuses to continue a session whose concrete provider was disabled after creation (finding #3)', async () => {
+    const session = createTestSession(project, { model: 'model-x', providerId: providerA.id });
+    modelProviders.db.prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run(providerA.id);
+
+    await expect(continueSessionCore(session.id, 'hello', '/tmp/test', {
+      options: {}, callbacks: mockCallbacks,
+    })).rejects.toThrow(/disabled/i);
+
+    // Nothing reached the adapter, and the stored configuration is preserved
+    // for repair rather than silently rerouted or mutated.
+    expect(capturedQueryParams).toHaveLength(0);
+    const stored = sessions.getById(session.id);
+    expect(stored.model).toBe('model-x');
+    expect(stored.providerId).toBe(providerA.id);
+  });
+
   it('uses resolvedModel snapshot when session.model is a tier ref and no model is passed', async () => {
     const tier = modelTiers.create({
       name: 'High',

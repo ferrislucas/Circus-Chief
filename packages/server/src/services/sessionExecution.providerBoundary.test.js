@@ -123,4 +123,38 @@ describe('runSession provider-boundary dispatch fence', () => {
     expect(agent.execute).toHaveBeenCalledTimes(1);
     createAgentSpy.mockRestore();
   });
+
+  it('refuses to dispatch a concrete pair whose provider was disabled after the session was created (finding #3)', async () => {
+    const agent = successfulCodexStream();
+    const createAgentSpy = vi.spyOn(agentGateway, 'createAgent').mockReturnValue(agent);
+    const { session } = createCodexSession();
+
+    // The provider dies between session creation and dispatch — exactly the
+    // first-install race the availability recheck exists for.
+    modelProviders.db.prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run(openaiProvider.id);
+
+    await expect(runSession(session.id, 'initial prompt', tempDir, { model: 'gpt-4o-boundary' }))
+      .rejects.toThrow(/disabled/i);
+
+    expect(agent.execute).not.toHaveBeenCalled();
+    // The stored configuration is preserved for repair — never mutated.
+    const stored = sessions.getById(session.id);
+    expect(stored.model).toBe('gpt-4o-boundary');
+    expect(stored.providerId).toBe(session.providerId ?? null);
+    createAgentSpy.mockRestore();
+  });
+
+  it('resolveInitialSessionModelEnv rejects for a session bound to a since-disabled provider without mutating the session', async () => {
+    const { resolveInitialSessionModelEnv } = await import('./sessionExecution.js');
+    const { session } = createCodexSession();
+    sessions.update(session.id, { providerId: openaiProvider.id });
+    modelProviders.db.prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run(openaiProvider.id);
+
+    await expect(resolveInitialSessionModelEnv(sessions.getById(session.id), 'gpt-4o-boundary', null))
+      .rejects.toThrow(/disabled/i);
+
+    const stored = sessions.getById(session.id);
+    expect(stored.model).toBe('gpt-4o-boundary');
+    expect(stored.providerId).toBe(openaiProvider.id);
+  });
 });

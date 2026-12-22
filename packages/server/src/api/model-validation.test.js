@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { modelProviders, modelTiers } from '../database.js';
 import { resolveTierWriteError, validateDefaultModelAndProvider, validateModelId, validateModelAndProvider, validateTierMembers } from './model-validation.js';
 import { buildTierRef } from '@circuschief/shared';
@@ -155,6 +155,20 @@ describe('validateModelId', () => {
   });
 });
 
+describe('alias provider availability', () => {
+  it('rejects an unhinted alias when its Anthropic owner is disabled', () => {
+    const db = modelProviders.db;
+    const original = db.prepare('SELECT enabled FROM providers WHERE id = ?').get('anthropic-default').enabled;
+    db.prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run('anthropic-default');
+    try {
+      expect(validateModelAndProvider('SoNnEt', null).error).toMatch(/disabled/i);
+      expect(validateDefaultModelAndProvider('SoNnEt', null).error).toMatch(/disabled/i);
+    } finally {
+      db.prepare('UPDATE providers SET enabled = ? WHERE id = ?').run(original, 'anthropic-default');
+    }
+  });
+});
+
 describe('validateModelAndProvider', () => {
   it('passes through a concrete model with its providerId', () => {
     const provider = modelProviders.create({ name: 'Concrete pair test', kind: 'openai' });
@@ -238,25 +252,30 @@ describe('validateModelAndProvider', () => {
 });
 
 describe('validateDefaultModelAndProvider', () => {
-  it('keeps an explicit provider alongside a defaulted model without ownership checks', () => {
+  it('rejects an explicit provider that does not own the defaulted model (finding #3)', () => {
     const provider = modelProviders.create({ name: 'Default pair test', kind: 'openai' });
     try {
-      // The provider owns no models at all: an explicitly chosen pair would
-      // fail ownership, but a defaulted model was never chosen against it.
-      expect(validateDefaultModelAndProvider('gpt-5.6-sol', provider.id, { providerExplicit: true })).toEqual({
-        model: 'gpt-5.6-sol',
-        providerId: provider.id,
-      });
+      // The provider owns no models at all: a defaulted model that resolves
+      // elsewhere paired with a non-owning explicit provider is a mismatch —
+      // an actionable error, never a silent reroute.
+      const result = validateDefaultModelAndProvider('gpt-5.6-sol', provider.id, { providerExplicit: true });
+      expect(result.error).toBeTruthy();
+      expect(result.error).toContain('gpt-5.6-sol');
+      expect(result.error).toContain(provider.id);
     } finally {
       modelProviders.delete(provider.id);
     }
   });
 
-  it('passes default-cascade providers through untouched', () => {
-    expect(validateDefaultModelAndProvider('gpt-5.6-sol', 'some-default-provider')).toEqual({
-      model: 'gpt-5.6-sol',
-      providerId: 'some-default-provider',
-    });
+  it('availability-checks inherited defaults and passes an enabled pair through untouched', () => {
+    // A present-but-mismatched inherited hint is an actionable error, not a
+    // silent reroute (finding #3).
+    const mismatch = validateDefaultModelAndProvider('gpt-5.6-sol', 'some-default-provider');
+    expect(mismatch.error).toBeTruthy();
+    expect(mismatch.error).toContain('gpt-5.6-sol');
+    // The enabled built-in owner resolves cleanly; the hint-less cascade
+    // keeps the null provider (SDK convention for the official Anthropic
+    // owner).
     expect(validateDefaultModelAndProvider('gpt-5.6-sol', null)).toEqual({
       model: 'gpt-5.6-sol',
       providerId: null,
@@ -381,6 +400,89 @@ describe('validateTierMembers', () => {
     ]);
     expect(result.error).toContain(provider.id);
     expect(result.error).toContain('disabled');
+  });
+});
+
+describe('concrete availability enforcement (finding #3)', () => {
+  let providerId;
+  let restored;
+  // Resolved per test: the real in-memory database is initialized by the
+  // global setup's beforeEach, never at module scope.
+  const db = () => modelProviders.db;
+
+  function seedDisabledOwner({ disableProvider = true, disableModel = false } = {}) {
+    const provider = modelProviders.create({ name: 'Disabled owner fixture', kind: 'openai' });
+    modelProviders.addModel(provider.id, { modelId: 'gpt-disabled-fixture', displayName: 'Disabled fixture model' });
+    if (disableProvider) db().prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run(provider.id);
+    if (disableModel) db().prepare('UPDATE provider_models SET enabled = 0 WHERE provider_id = ?').run(provider.id);
+    return provider.id;
+  }
+
+  beforeEach(() => {
+    restored = [];
+    providerId = null;
+  });
+
+  afterEach(() => {
+    if (providerId) modelProviders.delete(providerId);
+    for (const undo of restored.splice(0)) undo();
+  });
+
+  it('rejects an unhinted registered model whose owner is disabled, naming the provider', () => {
+    providerId = seedDisabledOwner();
+    const result = validateModelAndProvider('gpt-disabled-fixture', undefined);
+    expect(result.error).toBeTruthy();
+    expect(result.error).toContain('gpt-disabled-fixture');
+    expect(result.error).toContain(providerId);
+    expect(result.error).toMatch(/disabled/i);
+  });
+
+  it('rejects an unhinted registered model whose row is disabled', () => {
+    providerId = seedDisabledOwner({ disableProvider: false, disableModel: true });
+    const result = validateModelAndProvider('gpt-disabled-fixture', undefined);
+    expect(result.error).toMatch(/disabled/i);
+  });
+
+  it('accepts an unhinted registered model whose pair is enabled', () => {
+    providerId = seedDisabledOwner({ disableProvider: false, disableModel: false });
+    expect(validateModelAndProvider('gpt-disabled-fixture', undefined)).toEqual({
+      model: 'gpt-disabled-fixture',
+      providerId: null,
+    });
+  });
+
+  it('validates availability of an inherited concrete default even without an explicit provider', () => {
+    providerId = seedDisabledOwner();
+    const result = validateDefaultModelAndProvider('gpt-disabled-fixture', null, { providerExplicit: false });
+    expect(result.error).toMatch(/disabled/i);
+    expect(result.error).toContain(providerId);
+  });
+
+  it('rejects a present-but-mismatched inherited provider hint instead of rerouting', () => {
+    const owner = modelProviders.create({ name: 'Mismatch owner fixture', kind: 'openai' });
+    modelProviders.addModel(owner.id, { modelId: 'gpt-mismatch-fixture', displayName: 'Mismatch fixture model' });
+    providerId = owner.id;
+    const result = validateDefaultModelAndProvider('gpt-mismatch-fixture', 'some-other-provider', { providerExplicit: false });
+    expect(result.error).toBeTruthy();
+    expect(result.error).toContain('gpt-mismatch-fixture');
+    // Never reroute: the error must not bless a different provider as owner.
+    expect(result.error).not.toContain(owner.id);
+  });
+
+  it('rejects an explicit disabled provider (existence is not enough)', () => {
+    providerId = seedDisabledOwner();
+    const result = validateDefaultModelAndProvider('gpt-disabled-fixture', providerId, { providerExplicit: true });
+    expect(result.error).toMatch(/disabled/i);
+    expect(result.error).toContain(providerId);
+  });
+
+  it('still accepts an enabled alias + enabled anthropic-default and rejects a disabled one', () => {
+    const original = db().prepare('SELECT enabled FROM providers WHERE id = ?').get('anthropic-default').enabled;
+    restored.push(() => db().prepare('UPDATE providers SET enabled = ? WHERE id = ?').run(original, 'anthropic-default'));
+    expect(validateModelAndProvider('sonnet', undefined)).toEqual({ model: 'sonnet', providerId: null });
+    db().prepare('UPDATE providers SET enabled = 0 WHERE id = ?').run('anthropic-default');
+    expect(validateModelAndProvider('sonnet', undefined).error).toMatch(/disabled|unavailable/i);
+    expect(validateDefaultModelAndProvider('sonnet', undefined, { providerExplicit: false }).error).toMatch(/disabled|unavailable/i);
   });
 });
 

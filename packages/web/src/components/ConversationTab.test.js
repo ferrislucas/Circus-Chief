@@ -4339,7 +4339,9 @@ describe('ConversationTab - Input clearing on submit', () => {
         'sess-123',
         'My draft prompt',
         'claude-sonnet-4-5',
-        null
+        // The implicit default is an atomic pair: the provider that owns the
+        // default model rides along (FRD 8) instead of a null hint.
+        'anthropic-persist'
       );
       // After successful start, textarea should be cleared
       expect(textarea.element.value).toBe('');

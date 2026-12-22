@@ -271,6 +271,7 @@ import {
   insertQuickResponse,
   applyTemplateToForm,
   buildSessionPayload,
+  resolveImplicitDefaultPair,
 } from '../composables/useNewSessionForm.js';
 import FileAttachment from '../components/FileAttachment.vue';
 import SessionFormOptions from '../components/SessionFormOptions.vue';
@@ -348,6 +349,17 @@ const showAdvancedOptions = computed(() => !startImmediately.value || allTemplat
 const loadingGit = ref(false);
 const error = ref(null);
 const isTierExhausted = ref(false);
+
+// No explicit project default: resolve the shared implicit (model, provider)
+// pair — a Codex-only install gets the Codex model, never a hardcoded
+// 'sonnet'; with no usable provider the pair stays empty and the selector's
+// setup guidance shows the way forward (AC11/AC13).
+function applyImplicitModelDefault() {
+  const implicit = resolveImplicitDefaultPair();
+  model.value = implicit?.modelId ?? null;
+  providerId.value = implicit?.providerId ?? null;
+  usingDefaults.value.model = true;
+}
 
 // Handle textarea input with debounced sync to reactive state
 function handleInput(event) {
@@ -427,14 +439,12 @@ onMounted(async () => {
     if (defaults) {
       applyProjectDefaults(defaults);
     } else {
-      model.value = 'sonnet';
-      usingDefaults.value.model = true;
+      applyImplicitModelDefault();
     }
   } catch (err) {
     console.warn('Failed to fetch project defaults:', err);
     if (!model.value) {
-      model.value = 'sonnet';
-      usingDefaults.value.model = true;
+      applyImplicitModelDefault();
     }
   }
 

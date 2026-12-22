@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import { useNewSessionForm, buildSessionPayload, applyTemplateToForm } from './useNewSessionForm.js';
+import { useProvidersStore } from '../stores/providers.js';
 
 // Mock localStorage
 const localStorageMock = (() => {
@@ -13,12 +15,17 @@ const localStorageMock = (() => {
 })();
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock });
 
-// Mock the shared package
-vi.mock('@circuschief/shared', () => ({
-  generateWorktreeBranch: vi.fn((prefix, prompt) => `branch-${prompt.slice(0, 10)}`),
-  DEFAULT_RESCHEDULE_DELAY_MINUTES: 15,
-  isTierRef: (v) => typeof v === 'string' && v.startsWith('tier::'),
-}));
+// Mock the shared package (partial: keep the real policy exports the
+// selection helpers now consume).
+vi.mock('@circuschief/shared', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    generateWorktreeBranch: vi.fn((prefix, prompt) => `branch-${prompt.slice(0, 10)}`),
+    DEFAULT_RESCHEDULE_DELAY_MINUTES: 15,
+    isTierRef: (v) => typeof v === 'string' && v.startsWith('tier::'),
+  };
+});
 
 describe('useNewSessionForm', () => {
   const storageKey = { value: 'test-draft-key' };
@@ -58,6 +65,28 @@ describe('useNewSessionForm', () => {
       form.applyProjectDefaults({ model: 'gpt-5', providerId: 'openai-custom' });
       expect(form.model.value).toBe('gpt-5');
       expect(form.providerId.value).toBe('openai-custom');
+    });
+
+    it('resolves the OpenAI pair when no default model exists and OpenAI is the only usable provider (AC11)', () => {
+      setActivePinia(createPinia());
+      useProvidersStore().providers = [{
+        id: 'openai-default', name: 'OpenAI (Official)', kind: 'openai', isBuiltIn: true, enabled: true,
+        models: [{ modelId: 'gpt-5.2', enabled: true }],
+      }];
+      const form = useNewSessionForm(storageKey);
+      form.applyProjectDefaults({});
+      expect(form.model.value).toBe('gpt-5.2');
+      expect(form.providerId.value).toBe('openai-default');
+    });
+
+    it('leaves the pair null when nothing qualifies — it never invents sonnet (AC13)', () => {
+      setActivePinia(createPinia());
+      useProvidersStore().providers = [];
+      const form = useNewSessionForm(storageKey);
+      form.applyProjectDefaults({});
+      expect(form.model.value).toBeNull();
+      expect(form.providerId.value).toBeNull();
+      expect(form.usingDefaults.value.model).toBe(true);
     });
   });
 

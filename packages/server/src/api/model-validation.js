@@ -2,6 +2,7 @@ import { modelProviders } from '../database.js';
 import { MODEL_TIER_ALIASES } from '../db/ProviderRepository.js';
 import { isTierRef, parseTierRef } from '@circuschief/shared';
 import { getTierMembersResolved } from '../services/tierResolutionService.js';
+import { resolveConcreteOwner, concreteProblemMessage, CONCRETE_MODEL_ERROR_CODES } from '../services/concreteModelAvailability.js';
 
 /**
  * Validate a requested model id against the live set of valid model ids
@@ -88,15 +89,29 @@ export function validateModelId(value, { allowNull = true, fieldName = 'model' }
  * @param {{ allowNull?: boolean, fieldName?: string }} [options]
  * @returns {{ error?: string, model?: *, providerId?: * }}
  */
-function validateConcreteProvider(model, providerId) {
-  if (providerId === null || providerId === undefined) return null;
+function isSdkAlias(value) {
+  return typeof value === 'string' && MODEL_TIER_ALIASES.includes(value.toLowerCase());
+}
+
+/** Availability-check a concrete model against its REAL unhinted owner. */
+function validateUnhintedConcreteModel(model) {
+  if (model === null || model === undefined || model === '') return null;
+  const { provider, problem } = resolveConcreteOwner(model, null);
+  if (problem) return concreteProblemMessage(problem, model, provider?.id ?? null);
+  return null;
+}
+
+/** An explicitly supplied provider: enabled, and (when a model is set) owning an enabled model. */
+function validateExplicitProviderPair(model, providerId) {
   // Non-Zod PATCH/message paths pass raw body values here — a non-string
   // must be a 400, never a database binding (objects throw inside
   // better-sqlite3 and would surface as a 500).
   if (typeof providerId !== 'string') return 'providerId must be a string or null';
   const provider = modelProviders.getById(providerId);
   if (!provider) return `Invalid providerId "${providerId}"`;
-  if (provider.enabled === false) return `Provider "${providerId}" is disabled`;
+  if (provider.enabled === false) {
+    return concreteProblemMessage(CONCRETE_MODEL_ERROR_CODES.PROVIDER_DISABLED, model, providerId);
+  }
   const owned = provider.models?.find((entry) => entry.modelId === model);
   // No `unavailable` check: there is no such column on provider_models and
   // no server writer for the flag (it is web display-layer only) — `enabled`
@@ -104,6 +119,22 @@ function validateConcreteProvider(model, providerId) {
   return !owned || owned.enabled === false
     ? `Model "${model}" is unavailable or is not owned by provider "${providerId}"`
     : null;
+}
+
+function validateConcreteProvider(model, providerId) {
+  if (isSdkAlias(model) && (providerId == null || providerId === 'anthropic-default')) {
+    const owner = modelProviders.getById('anthropic-default');
+    if (!owner || owner.enabled === false) return 'Provider "anthropic-default" is unavailable or disabled';
+    return null;
+  }
+  if (providerId === null || providerId === undefined) {
+    // Finding #3: an unhinted registered model is no longer accepted on
+    // name alone — resolve its REAL owner and require a dispatchable pair
+    // (enabled provider owning an enabled model). The error names the
+    // provider so the fix is actionable.
+    return validateUnhintedConcreteModel(model);
+  }
+  return validateExplicitProviderPair(model, providerId);
 }
 
 export function validateModelAndProvider(model, providerId, options = {}) {
@@ -130,19 +161,49 @@ export function validateModelAndProvider(model, providerId, options = {}) {
 }
 
 /**
- * Validate a defaulted model paired with a provider. Unlike an explicitly
- * chosen model+provider pair (which must satisfy ownership via
- * validateModelAndProvider), a defaulted model was never chosen against the
- * provider, so ownership is not enforced: the model id must be valid, a tier
- * ref still clears the provider (no single owning provider), and an
- * explicitly supplied provider must exist. Default-cascade providers pass
- * through untouched so project/system defaults are never blocked.
+ * Validate a defaulted model paired with a provider. A defaulted model was
+ * never chosen against the provider, so a default-cascade provider hint is
+ * carried — but the RESOLVED pair (finding #3) must still be dispatchable:
+ * an inherited concrete default is availability-checked on its real owner
+ * even when `providerExplicit` is false, a present-but-mismatched inherited
+ * hint is an actionable error (never a silent reroute), and an explicitly
+ * supplied provider must be enabled and own an enabled model — existence
+ * alone is not enough. Tier refs clear the provider as before.
  *
  * @param {*} model - Defaulted model id (may be null when no default exists)
  * @param {*} providerId - Provider id from the explicit/default cascade
  * @param {{ providerExplicit?: boolean }} [options]
  * @returns {{ error?: string, model?: *, providerId?: * }}
  */
+/** Availability-check an inherited concrete default against its resolved owner. */
+function validateInheritedConcreteDefault(model, providerId) {
+  if (typeof model !== 'string' || model === '') return null;
+  const { provider, problem } = resolveConcreteOwner(model, providerId ?? null);
+  if (problem) return concreteProblemMessage(problem, model, provider?.id ?? providerId ?? null);
+  return null;
+}
+
+/** An explicitly supplied provider on the default cascade: dispatchable, not merely existing. */
+function validateExplicitDefaultProvider(model, providerId) {
+  if (typeof providerId !== 'string') return { error: 'providerId must be a string or null' };
+  const provider = modelProviders.getById(providerId);
+  if (!provider) return { error: `Invalid providerId "${providerId}"` };
+  // An explicit provider must be dispatchable, not merely exist (finding #3).
+  if (provider.enabled === false) {
+    return { error: concreteProblemMessage(CONCRETE_MODEL_ERROR_CODES.PROVIDER_DISABLED, model, providerId) };
+  }
+  if (typeof model === 'string' && model !== '') {
+    const owned = provider.models?.find((entry) => entry.modelId === model);
+    if (!owned) {
+      return { error: concreteProblemMessage(CONCRETE_MODEL_ERROR_CODES.PROVIDER_MISMATCH, model, providerId) };
+    }
+    if (owned.enabled === false) {
+      return { error: concreteProblemMessage(CONCRETE_MODEL_ERROR_CODES.MODEL_DISABLED, model, providerId) };
+    }
+  }
+  return { model, providerId };
+}
+
 export function validateDefaultModelAndProvider(model, providerId, options = {}) {
   const { providerExplicit = false } = options;
   const modelResult = validateModelId(model);
@@ -152,11 +213,24 @@ export function validateDefaultModelAndProvider(model, providerId, options = {})
     return { model: modelResult.value, providerId: null };
   }
 
-  if (!providerExplicit) return { model: modelResult.value, providerId: providerId ?? null };
-  if (providerId === null || providerId === undefined) return { model: modelResult.value, providerId: null };
-  if (typeof providerId !== 'string') return { error: 'providerId must be a string or null' };
-  if (!modelProviders.getById(providerId)) return { error: `Invalid providerId "${providerId}"` };
-  return { model: modelResult.value, providerId };
+  if (isSdkAlias(modelResult.value)) {
+    const providerError = validateConcreteProvider(modelResult.value, providerId);
+    if (providerError) return { error: providerError };
+  }
+  if (!providerExplicit) {
+    // An inherited concrete default resolves to its real owner: require an
+    // enabled provider with an enabled owned model even without an explicit
+    // provider hint (finding #3). An empty/null model stays provider-only.
+    const error = validateInheritedConcreteDefault(modelResult.value, providerId);
+    if (error) return { error };
+    return { model: modelResult.value, providerId: providerId ?? null };
+  }
+  if (providerId === null || providerId === undefined) {
+    const error = validateInheritedConcreteDefault(modelResult.value, null);
+    if (error) return { error };
+    return { model: modelResult.value, providerId: null };
+  }
+  return validateExplicitDefaultProvider(modelResult.value, providerId);
 }
 
 /**
