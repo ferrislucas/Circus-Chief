@@ -356,10 +356,9 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
         { id: 'a1', role: 'assistant', content: 'final answer', timestamp: 110 },
       ];
       fakeStore.currentSession = { ...fakeStore.currentSession, pendingPrompt: 'typed draft' };
-      // The real composer renders (script-setup children cannot be stubbed by
-      // name), so the mount-time restore and post-fork empty state are
-      // observable on the actual textarea.
-      const wrapper = mountTab();
+      // Exercise the real composer and textarea regardless of stub resolution.
+      const composerStubs = { InputForm: false, ResizableTextarea: false };
+      const wrapper = mountTab({}, composerStubs);
       await flushAll(wrapper);
       // The saved draft is restored into the composer on mount.
       expect(wrapper.find('textarea').element.value).toBe('typed draft');
@@ -374,7 +373,7 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
       // A remount (reload / overlay reopen / fork activation) must not
       // resurrect the discarded draft.
       wrapper.unmount();
-      const remounted = mountTab();
+      const remounted = mountTab({}, composerStubs);
       await flushAll(remounted);
       expect(remounted.find('textarea').element.value).toBe('');
       remounted.unmount();
