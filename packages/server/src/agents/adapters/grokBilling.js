@@ -195,6 +195,9 @@ function allowanceFromProductUsage(payload) {
 
 function chooseProductRow(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
+  const exact = rows.filter((row) => row?.product === 'PRODUCT_GROK_BUILD');
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
   const named = rows.filter((row) => isGrokBuildProduct(row?.product));
   if (named.length === 1) return named[0];
   if (named.length === 0 && rows.length === 1) return rows[0];
@@ -205,8 +208,18 @@ function allowanceFromOmittedPercent(payload) {
   const config = payload?.config;
   if (!isRecord(config)) return null;
   if (Object.prototype.hasOwnProperty.call(config, 'creditUsagePercent')) return null;
+  // A present-but-unusable usage signal is not proto3's omitted zero.
+  if (hasCompetingUsageSignal(payload)) return null;
   if (!hasActivePeriod(config)) return null;
   return percentAllowance(0, payload);
+}
+
+function hasCompetingUsageSignal(payload) {
+  const config = payload.config;
+  const productRows = Array.isArray(config.productUsage) ? config.productUsage : payload.productUsage;
+  if (Array.isArray(productRows) && productRows.length > 0) return true;
+  if (config.used != null || config.monthlyLimit != null) return true;
+  return payload.monthlyLimit != null || payload.usage != null;
 }
 
 function hasActivePeriod(config) {
@@ -258,14 +271,49 @@ function parseUsageStdout(stdout) {
   if (typeof stdout !== 'string') return null;
   const trimmed = stdout.trim();
   if (!trimmed) return null;
-  return tryJsonObject(trimmed) ?? tryJsonObject(jsonSlice(trimmed));
+  return tryJsonObject(trimmed) ?? lastJsonObject(trimmed);
 }
 
-function jsonSlice(text) {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return '';
-  return text.slice(start, end + 1);
+function lastJsonObject(text) {
+  const slices = topLevelObjects(text);
+  for (let i = slices.length - 1; i >= 0; i -= 1) {
+    const parsed = tryJsonObject(slices[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function topLevelObjects(text) {
+  const bag = { slices: [], text };
+  let state = { start: -1, depth: 0, inString: false, escape: false };
+  for (let i = 0; i < text.length; i += 1) state = scanJsonChar(text[i], i, state, bag);
+  return bag.slices;
+}
+
+function scanJsonChar(char, index, state, bag) {
+  if (state.inString) return consumeStringChar(char, state);
+  if (char === '"') return { ...state, inString: true };
+  if (char === '{') return openObject(state, index);
+  if (char === '}') return closeObject(state, index, bag);
+  return state;
+}
+
+function consumeStringChar(char, state) {
+  if (state.escape) return { ...state, escape: false };
+  if (char === '\\') return { ...state, escape: true };
+  if (char === '"') return { ...state, inString: false };
+  return state;
+}
+
+function openObject(state, index) {
+  return { ...state, start: state.depth === 0 ? index : state.start, depth: state.depth + 1 };
+}
+
+function closeObject(state, index, bag) {
+  if (state.depth === 0) return state;
+  const depth = state.depth - 1;
+  if (depth === 0 && state.start >= 0) bag.slices.push(bag.text.slice(state.start, index + 1));
+  return { ...state, depth };
 }
 
 function tryJsonObject(text) {

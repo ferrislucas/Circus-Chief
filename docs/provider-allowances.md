@@ -61,7 +61,9 @@ Accepted billing payloads, in order:
   / `usage.totalUsed` against `monthlyLimit` (credits; a number or `{val}`).
 - Proto3 omits `creditUsagePercent` when it is 0. An active `currentPeriod`,
   or `billingPeriodStart` / `billingPeriodEnd`, with that key absent is 0%
-  used (100% remaining). An explicit null percent is not treated as zero.
+  used (100% remaining) only when the payload also has no product rows and
+  no credit amounts. An explicit null percent is not treated as zero.
+  Ambiguous product rows are not summed and are not treated as unused.
 
 A percent wins over amounts when both are present. The `grok usage --json`
 document maps only when `status` is `ok` or absent and `usedPercent` is a
