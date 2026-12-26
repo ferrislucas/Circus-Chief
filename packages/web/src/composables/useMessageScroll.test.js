@@ -288,7 +288,23 @@ describe('useMessageScroll', () => {
       await nextTick();
 
       expect(mockContainer.querySelector).toHaveBeenCalledWith('[data-message-id="msg-2"]');
-      expect(mockContainer.scrollTop).toBeDefined();
+      expect(mockContainer.scrollTop).toBe(184);
+    });
+
+    it.each([[100, null, 174], [40, 'sticky', 194]])('aligns an element container with an optional overlapping header', async (containerTop, position, expected) => {
+      messages.value = [createMockMessage('a', 'assistant', 'latest')];
+      mockContainer.scrollTop = 40;
+      mockContainer.getBoundingClientRect.mockReturnValue({ top: containerTop });
+      mockContainer.querySelector.mockReturnValue({ getBoundingClientRect: () => ({ top: 250 }) });
+      const header = document.createElement('div');
+      vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({ height: 80 });
+      const styleSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({ position, top: '0px' });
+      scrollUtilities = useMessageScroll({ messages, partialText, activeConversationId, stickyHeaderRef: ref(header) });
+      scrollUtilities.messagesContainer.value = mockContainer;
+      scrollUtilities.scrollToClaudesTurn();
+      await nextTick();
+      expect(mockContainer.scrollTop).toBe(expected);
+      styleSpy.mockRestore();
     });
 
     it('should not scroll when no assistant messages exist', async () => {
@@ -464,6 +480,40 @@ describe('useMessageScroll', () => {
       windowRemoveSpy.mockRestore();
       docElAddSpy.mockRestore();
       docElRemoveSpy.mockRestore();
+    });
+
+    it.each([
+      [-1200, -600, 1200, 584],
+      [0, -600, 1200, 584],
+      [-100, 1000, 100, 1084],
+      [-1200, -1300, 1200, 0],
+      [-1200, 700, 1200, 1200],
+    ])('positions the document target independently of root geometry and clamps it', async (rootTop, targetTop, initial, expected) => {
+      messages.value = [createMockMessage('a1', 'assistant', 'earlier'), createMockMessage('a2', 'assistant', 'latest'), createMockMessage('u', 'user', 'after')];
+      scrollTopValue = initial;
+      vi.spyOn(document.documentElement, 'getBoundingClientRect').mockReturnValue({ top: rootTop });
+      mockContainer.querySelector.mockReturnValue({ getBoundingClientRect: () => ({ top: targetTop }) });
+      scrollUtilities = useMessageScroll({ messages, partialText, activeConversationId, scrollContainer: scrollContainerRef });
+      scrollUtilities.messagesContainer.value = mockContainer;
+      scrollUtilities.scrollToClaudesTurn();
+      await nextTick();
+      expect(mockContainer.querySelector).toHaveBeenCalledWith('[data-message-id="a2"]');
+      expect(scrollTopValue).toBe(expected);
+    });
+
+    it.each([['sticky', '101px', 403], ['relative', 'auto', 584]])('accounts for a %s header', async (position, top, expected) => {
+      messages.value = [createMockMessage('a', 'assistant', 'latest')];
+      scrollTopValue = 1200;
+      vi.spyOn(document.documentElement, 'getBoundingClientRect').mockReturnValue({ top: -1200 });
+      mockContainer.querySelector.mockReturnValue({ getBoundingClientRect: () => ({ top: -600 }) });
+      const header = document.createElement('div');
+      vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({ height: 80, bottom: 181 });
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue({ position, top });
+      scrollUtilities = useMessageScroll({ messages, partialText, activeConversationId, scrollContainer: scrollContainerRef, stickyHeaderRef: ref(header) });
+      scrollUtilities.messagesContainer.value = mockContainer;
+      scrollUtilities.scrollToClaudesTurn();
+      await nextTick();
+      expect(scrollTopValue).toBe(expected);
     });
 
     it('attaches scroll listener to window, not to document.documentElement', () => {
