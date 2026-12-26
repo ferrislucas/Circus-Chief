@@ -504,7 +504,6 @@ describe('CanvasFileViewer', () => {
     });
 
     it('calls endEditing when component unmounts while in edit mode', async () => {
-      const { useCanvasStore } = await import('../stores/canvas.js');
       const store = useCanvasStore();
       const endEditingSpy = vi.spyOn(store, 'endEditing');
 
@@ -591,7 +590,6 @@ describe('CanvasFileViewer', () => {
     });
 
     it('emits editingChange with editing:false on unmount while editing and calls endEditing', async () => {
-      const { useCanvasStore } = await import('../stores/canvas.js');
       const store = useCanvasStore();
       const endEditingSpy = vi.spyOn(store, 'endEditing');
 
