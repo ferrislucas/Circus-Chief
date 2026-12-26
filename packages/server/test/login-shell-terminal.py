@@ -2,6 +2,21 @@
 """Exercise startup cancellation in a real controlling terminal (POSIX)."""
 import os, pty, select, signal, socket, subprocess, sys, tempfile, time
 
+def process_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # Linux can retain an orphaned zombie until its new parent reaps it.
+    # It has terminated even though kill(pid, 0) still succeeds.
+    if sys.platform != 'linux' or not os.path.exists('/proc/self/stat'):
+        return True
+    try:
+        with open('/proc/%d/stat' % pid) as stat:
+            return stat.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except FileNotFoundError:
+        return False  # The process exited between the two checks.
+
 with tempfile.TemporaryDirectory() as directory:
     mode = sys.argv[1] if len(sys.argv) > 1 else 'SIGINT'
     shell = os.path.join(directory, 'shell')
@@ -44,10 +59,11 @@ with tempfile.TemporaryDirectory() as directory:
         else: raise AssertionError('server did not exit within shutdown bound')
         assert (mode + ' received, shutting down gracefully').encode() in output, output.decode(errors='replace')[-3000:]
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, str(status)
+        deadline = time.monotonic() + 2
+        while any(process_running(child) for child in probe_pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
         for child in probe_pids:
-            try: os.kill(child, 0)
-            except ProcessLookupError: continue
-            raise AssertionError('probe process survived: ' + str(child))
+            assert not process_running(child), 'probe process survived: ' + str(child)
         assert sentinel.poll() is None, 'unrelated process was killed'
         sock = socket.socket()
         assert sock.connect_ex(('127.0.0.1', port)) != 0, 'server unexpectedly listening'
