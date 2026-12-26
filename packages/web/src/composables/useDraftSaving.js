@@ -42,7 +42,7 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
   const saveError = ref('');
   let inputSyncTimer = null;
   let draftSaveTimer = null;
-  let inflightSave = null;
+  const inflightSaves = new Set();
 
   /**
    * Handle textarea input with debounced sync to reactive state and server.
@@ -103,11 +103,11 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
         console.error('Failed to save pending prompt:', err);
       }
     })();
-    inflightSave = request;
+    inflightSaves.add(request);
     try {
       await request;
     } finally {
-      if (inflightSave === request) inflightSave = null;
+      inflightSaves.delete(request);
     }
   }
 
@@ -160,12 +160,11 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
 
   /**
    * Durably discard the session's saved draft (FR-6/AC-3): clear pending
-   * debounce timers, wait for any in-flight save to finish, then persist a
+   * debounce timers, wait for every in-flight save to finish, then persist a
    * null `pendingPrompt` so the server no longer holds the discarded text.
    *
-   * The ordering is the whole point: the only writer that could resurrect
-   * the draft after our clear is the PATCH carrying the old text, so that
-   * request must be finished before the null write goes out — the server's
+   * The ordering is the whole point: every PATCH carrying old text could resurrect
+   * the draft after our clear, so all of those requests must finish before the null write goes out — the server's
    * last write is always `null`.
    *
    * Resolves even when the clear request fails (recorded in `saveStatus` /
@@ -181,9 +180,7 @@ export function useDraftSaving({ input: inputRef, canSendMessage, isRunning, get
       clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
     }
-    try {
-      if (inflightSave) await inflightSave;
-    } catch { /* a failed in-flight save must not block the clear */ }
+    await Promise.allSettled([...inflightSaves]);
     try {
       await api.updateSessionPendingPrompt(getSessionId(), null);
       saveStatus.value = 'saved';

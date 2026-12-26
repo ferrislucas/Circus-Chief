@@ -328,6 +328,23 @@ describe('useDraftSaving', () => {
       expect(api.updateSessionPendingPrompt).toHaveBeenLastCalledWith('session-123', null);
     });
 
+    it.each([false, true])('waits for every overlapping save (older rejects: %s)', async (rejectOlder) => {
+      let finishFirst, finishSecond;
+      api.updateSessionPendingPrompt.mockImplementationOnce(() => new Promise((resolve, reject) => { finishFirst = rejectOlder ? () => reject(new Error('failed')) : resolve; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve; }));
+      const { savePendingPrompt, clear } = createDraftSaving();
+      const first = savePendingPrompt('draft one');
+      const second = savePendingPrompt('draft two');
+      const clearing = clear();
+      finishSecond();
+      await second;
+      await Promise.resolve();
+      expect(api.updateSessionPendingPrompt).not.toHaveBeenCalledWith('session-123', null);
+      finishFirst();
+      await Promise.all([first, clearing]);
+      expect(api.updateSessionPendingPrompt).toHaveBeenLastCalledWith('session-123', null);
+    });
+
     it('clear() discards a pending debounce so it never fires afterwards', async () => {
       api.updateSessionPendingPrompt.mockResolvedValue({});
       const { handleInput, clear } = createDraftSaving();

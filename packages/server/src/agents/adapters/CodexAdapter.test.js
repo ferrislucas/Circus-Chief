@@ -104,7 +104,7 @@ describe('CodexAdapter', () => {
   it('resumes a stored CLI thread with options before positionals and the prompt on stdin', async () => {
     const capture = { chunks: [] };
     const threadId = '123e4567-e89b-42d3-a456-426614174000';
-    const spawn = vi.fn(() => createFakeChild({ stdoutLines: loadFixture(), captureStdin: capture }));
+    const spawn = vi.fn(() => createFakeChild({ stdoutLines: [JSON.stringify({ type: 'thread.started', thread_id: threadId })], captureStdin: capture }));
     const controller = new AbortController();
     const adapter = new CodexAdapter({ spawnCodexProcess: spawn });
     await collect(adapter.execute({ prompt: 'next turn', options: {
@@ -121,6 +121,7 @@ describe('CodexAdapter', () => {
       '--json',
       '--skip-git-repo-check',
       '-c', 'sandbox_mode=workspace-write',
+      '-c', 'approval_policy=never',
       '-m', 'gpt-5.6',
       '-c', 'model_reasoning_effort=high',
       '-c', 'plan_mode_reasoning_effort=high',
@@ -227,6 +228,7 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args.slice(0, 5)).toEqual([
       'exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write',
     ]);
+    expect(spawnArgs.args).not.toContain('approval_policy=never');
     expect(spawnArgs.args).toContain('-m');
     expect(spawnArgs.args).toContain('gpt-4o');
   });

@@ -190,6 +190,39 @@ describe('Codex resume misses', () => {
     await assertion;
   });
 
+  it.each([false, true])('rejects a mismatching thread, including after exit: %s', async (exitFirst) => {
+    const child = createMockChild();
+    const other = 'abcdefab-e89b-42d3-a456-426614174000';
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { resume: THREAD_ID, startupTimeoutMs: 0 }));
+    const assertion = expect(result).rejects.toMatchObject({ code: 'CODEX_RESUME_MISMATCH', message: expect.stringContaining(other) });
+    if (exitFirst) child.emit('exit', 0);
+    emitLine(child, { type: 'thread.started', thread_id: other });
+    if (!exitFirst) child.emit('exit', 0);
+    child.stdout.push(null); child.stderr.push(null);
+    await assertion;
+    const error = await result.catch(e => e);
+    expect(error.message).toContain(THREAD_ID);
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('accepts a matching thread id case-insensitively', async () => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { resume: THREAD_ID, startupTimeoutMs: 0 }));
+    emitLine(child, { type: 'thread.started', thread_id: THREAD_ID.toUpperCase() });
+    child.emit('exit', 0); child.stdout.push(null); child.stderr.push(null);
+    await expect(result).resolves.toBeDefined();
+  });
+
+  it('classifies a resume miss after a typeless JSON line', async () => {
+    const child = createMockChild();
+    const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { resume: THREAD_ID, startupTimeoutMs: 0 }));
+    const assertion = expect(result).rejects.toMatchObject({ code: 'CODEX_RESUME_NOT_FOUND' });
+    emitLine(child, { msg: 'warn: deprecated option' });
+    child.stderr.push('no rollout found for thread id 123e4567');
+    child.emit('exit', 1); child.stdout.push(null); child.stderr.push(null);
+    await assertion;
+  });
+
   it('reports CODEX_CLI_EXIT with the attempted thread id for an unmapped resume exit failure', async () => {
     const child = createMockChild();
     const result = collectEvents(executeCodexCli(child, { prompt: 'Hi' }, { model: 'gpt', resume: THREAD_ID, startupTimeoutMs: 0 }));

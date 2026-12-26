@@ -156,6 +156,18 @@ router.post('/:id/conversations/:convId/branch', requireSession, async (req, res
   }
 });
 
+function forkGuardFingerprint(session, conversation, history, activeConversations) {
+  const { status, agentType, model, providerId } = session;
+  const { id, isActive, claudeSessionId } = conversation;
+  const last = history.at(-1);
+  return JSON.stringify({
+    session: { status, agentType, model, providerId },
+    activeConversationId: activeConversations.find(item => item.isActive)?.id ?? null,
+    conversation: { id, isActive, claudeSessionId },
+    history: { count: history.length, lastId: last?.id ?? null, lastTimestamp: last?.timestamp ?? null },
+  });
+}
+
 /**
  * FR-8: prepare a native fork for a prompt-free branch. Validates the
  * turn-final branch point, runs the SDK fork, then re-checks that neither the
@@ -172,6 +184,7 @@ async function preparePromptFreeFork(req, res, conversation, messageId) {
     throw new Error('Branch point must be the final assistant message of a turn');
   }
 
+  const fingerprint = forkGuardFingerprint(req.session_, conversation, history, conversations.getBySessionId(req.params.id));
   const nativeResult = await attemptNativeFork(req.session_, conversation, history, index);
 
   const currentSession = sessions.getById(req.params.id);
@@ -180,9 +193,9 @@ async function preparePromptFreeFork(req, res, conversation, messageId) {
     return null;
   }
   const currentConversation = conversations.getById(conversation.id);
-  if (!currentSession || JSON.stringify(currentSession) !== JSON.stringify(req.session_) ||
-      JSON.stringify(currentConversation) !== JSON.stringify(conversation) ||
-      JSON.stringify(messages.getByConversationId(conversation.id)) !== JSON.stringify(history)) {
+  if (!currentSession || !currentConversation || fingerprint !== forkGuardFingerprint(
+    currentSession, currentConversation, messages.getByConversationId(conversation.id), conversations.getBySessionId(req.params.id),
+  )) {
     res.status(409).json({ error: 'Source conversation or session changed while creating fork' });
     return null;
   }

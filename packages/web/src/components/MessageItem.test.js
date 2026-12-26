@@ -35,7 +35,10 @@ function createMessage(overrides = {}) {
 }
 
 function mountComponent(props = {}) {
+  const scrollport = document.createElement('div');
+  document.body.appendChild(scrollport);
   return mount(MessageItem, {
+    attachTo: scrollport,
     props: {
       message: createMessage(),
       workLogs: [],
@@ -54,6 +57,7 @@ describe('MessageItem', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    document.body.innerHTML = '';
   });
 
   describe('rendering', () => {
@@ -325,6 +329,21 @@ describe('MessageItem', () => {
       expect(onSwitchFork).toHaveBeenCalledWith('fork-a');
     });
 
+    it('renders a fixed overflow popover outside the message scrollport and clamps it', async () => {
+      const wrapper = mountComponent({ message: createMessage({ role: 'assistant' }), forkedConversations: [1, 2, 3, 4].map(n => forkEntry(`fork-${n}`, `Fork ${n}`)) });
+      const button = wrapper.get('[data-testid="branch-switch-overflow-btn"]');
+      vi.spyOn(button.element, 'getBoundingClientRect').mockReturnValue({ top: 740, bottom: 760, left: 1000 });
+      const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 200, height: 100 });
+      await button.trigger('click');
+      const popover = document.body.querySelector('[data-testid="branch-switch-popover"]');
+      expect(popover.parentElement).toBe(document.body);
+      expect(wrapper.element.parentElement.contains(popover)).toBe(false);
+      expect(popover.style.position).toBe('fixed');
+      expect(parseFloat(popover.style.top)).toBeLessThan(740);
+      expect(parseFloat(popover.style.left)).toBeLessThanOrEqual(window.innerWidth - 200);
+      rect.mockRestore();
+    });
+
     it('collapses more than three forks into a count badge with a popover', async () => {
       const onSwitchFork = vi.fn();
       const wrapper = mountComponent({
@@ -344,17 +363,18 @@ describe('MessageItem', () => {
       expect(overflow.text()).toContain('4');
 
       await overflow.trigger('click');
-      const popover = wrapper.find('[data-testid="branch-switch-popover"]');
-      expect(popover.exists()).toBe(true);
-      const items = popover.findAll('button');
+      const popover = document.body.querySelector('[data-testid="branch-switch-popover"]');
+      expect(popover).not.toBeNull();
+      const items = popover.querySelectorAll('button');
       expect(items).toHaveLength(4);
-      expect(items[0].text()).toContain('2nd conversation');
-      expect(items[3].text()).toContain('5th conversation');
+      expect(items[0].textContent).toContain('2nd conversation');
+      expect(items[3].textContent).toContain('5th conversation');
 
-      await items[2].trigger('click');
+      items[2].click();
+      await wrapper.vm.$nextTick();
       expect(onSwitchFork).toHaveBeenCalledWith('fork-c');
       // Selecting an entry closes the popover.
-      expect(wrapper.find('[data-testid="branch-switch-popover"]').exists()).toBe(false);
+      expect(document.body.querySelector('[data-testid="branch-switch-popover"]')).toBeNull();
     });
 
     it('disables switch buttons while the session is busy', async () => {

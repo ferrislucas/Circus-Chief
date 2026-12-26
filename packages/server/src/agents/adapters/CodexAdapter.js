@@ -52,7 +52,7 @@ export class CodexAdapter extends BaseAgent {
    *
    * Real invocations (minimum CLI 0.124.0):
    *   codex exec --json --skip-git-repo-check --sandbox <mode> -m <model> [options...]
-   *   codex exec resume --json --skip-git-repo-check -c sandbox_mode=<mode> \
+   *   codex exec resume --json --skip-git-repo-check -c sandbox_mode=<mode> -c approval_policy=never \
    *     -m <model> [options...] <thread-id> -
    *
    * Notes:
@@ -157,7 +157,7 @@ function assertResumableThreadId(resume) {
 
 function buildCodexArgs({ resume, model }, effectiveSandbox, codexReasoningEffort) {
   const args = resume
-    ? ['exec', 'resume', '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${effectiveSandbox}`]
+    ? ['exec', 'resume', '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${effectiveSandbox}`, '-c', 'approval_policy=never']
     : ['exec', '--json', '--skip-git-repo-check', '--sandbox', effectiveSandbox];
   args.push('-m', model);
   if (codexReasoningEffort) {

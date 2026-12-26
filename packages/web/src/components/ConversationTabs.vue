@@ -122,6 +122,7 @@
 import { computed, ref, nextTick, onUnmounted, watch, useId } from 'vue';
 import { useInjectedSessionsStore } from '../composables/useOverlayStore.js';
 import { useUiStore } from '../stores/ui.js';
+import { placeNearAnchor } from '../utils/floatingPosition.js';
 import { getConversationTabLabel, getReplayTooltip } from '../utils/conversationForkHelpers.js';
 
 const props = defineProps({
@@ -148,7 +149,6 @@ const menuBtnRefs = new Map();
 
 // The menu is teleported to <body> (outside the strip's scrollport) and
 // pinned to the ⋯ trigger with fixed coordinates.
-const MENU_VIEWPORT_MARGIN = 4;
 const menuStyle = ref({});
 let menuEl = null;
 
@@ -156,37 +156,13 @@ function setTabRef(id, el) { tabRefs.set(id, el); }
 function setMenuBtnRef(id, el) { menuBtnRefs.set(id, el); }
 function setMenuEl(el) { menuEl = el; }
 
-/**
- * Fixed coordinates for the teleported menu: just below the ⋯ trigger,
- * flipped above it when there is no room below (and room above), and
- * right-clamped inside the viewport with a small margin. Mirrors the
- * anchoring approach of ActionMenu.vue.
- */
-function positionMenuBelow(anchorRect, menuElement, viewport) {
-  const style = {
-    top: `${anchorRect.bottom + MENU_VIEWPORT_MARGIN}px`,
-    left: `${anchorRect.left}px`,
-  };
-  const menuRect = menuElement.getBoundingClientRect();
-  const spaceBelow = viewport.height - anchorRect.bottom;
-  if (menuRect.height >= spaceBelow - MENU_VIEWPORT_MARGIN
-      && anchorRect.top > menuRect.height + MENU_VIEWPORT_MARGIN) {
-    style.top = `${Math.max(MENU_VIEWPORT_MARGIN, anchorRect.top - menuRect.height - MENU_VIEWPORT_MARGIN)}px`;
-  }
-  const maxLeft = viewport.width - menuRect.width - MENU_VIEWPORT_MARGIN;
-  if (anchorRect.left > maxLeft) {
-    style.left = `${Math.max(MENU_VIEWPORT_MARGIN, maxLeft)}px`;
-  }
-  return style;
-}
-
 function positionMenu() {
   if (menuId.value === null) return;
   const anchor = menuBtnRefs.get(menuId.value);
   if (!anchor?.getBoundingClientRect || !menuEl) return;
-  menuStyle.value = positionMenuBelow(
+  menuStyle.value = placeNearAnchor(
     anchor.getBoundingClientRect(),
-    menuEl,
+    menuEl.getBoundingClientRect(),
     { width: window.innerWidth, height: window.innerHeight },
   );
 }
@@ -473,7 +449,7 @@ onUnmounted(() => {
 }
 
 .conversation-tab-menu {
-  /* Fixed + inline coordinates from the ⋯ trigger (see positionMenuBelow):
+  /* Fixed + inline coordinates from the ⋯ trigger (see positionMenu):
      the menu is teleported to body, so scrollport-relative offsets would
      anchor it to nothing. The z-index must clear the session chat overlay's
      full-screen backdrop (SessionChatOverlay, z-index 1200) — the tabs also

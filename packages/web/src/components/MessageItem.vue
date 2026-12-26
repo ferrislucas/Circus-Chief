@@ -46,22 +46,25 @@
             :disabled="disableSwitch"
             @click.stop="togglePopover"
           >⑂ {{ forkedConversations.length }}</button>
-          <div
-            v-if="popoverOpen"
-            ref="popover"
-            class="branch-switch-popover"
-            data-testid="branch-switch-popover"
-            role="menu"
-            @click.stop
-          >
-            <button
-              v-for="fork in forkedConversations"
-              :key="fork.conversation.id"
-              class="branch-switch-popover-item"
-              role="menuitem"
-              @click="switchFromPopover(fork)"
-            >{{ fork.name }}</button>
-          </div>
+          <Teleport to="body">
+            <div
+              v-if="popoverOpen"
+              ref="popover"
+              :style="popoverStyle"
+              class="branch-switch-popover"
+              data-testid="branch-switch-popover"
+              role="menu"
+              @click.stop
+            >
+              <button
+                v-for="fork in forkedConversations"
+                :key="fork.conversation.id"
+                class="branch-switch-popover-item"
+                role="menuitem"
+                @click="switchFromPopover(fork)"
+              >{{ fork.name }}</button>
+            </div>
+          </Teleport>
         </span>
       </span>
 
@@ -132,7 +135,8 @@
 </template>
 
 <script setup>
-import { ref, onUnmounted } from 'vue';
+import { ref, nextTick, onUnmounted } from 'vue';
+import { placeNearAnchor } from '../utils/floatingPosition.js';
 import { useMessageFormatting } from '../composables/useMessageFormatting.js';
 import MarkdownViewer from './MarkdownViewer.vue';
 import WorkLogPanel from './WorkLogPanel.vue';
@@ -160,6 +164,20 @@ const {
 const popoverOpen = ref(false);
 const popover = ref(null);
 const overflowButton = ref(null);
+const popoverStyle = ref({ position: 'fixed' });
+
+function positionPopover() {
+  if (!popoverOpen.value || !overflowButton.value || !popover.value) return;
+  popoverStyle.value = {
+    position: 'fixed',
+    ...placeNearAnchor(
+      overflowButton.value.getBoundingClientRect(),
+      popover.value.getBoundingClientRect(),
+      { width: window.innerWidth, height: window.innerHeight },
+      { prefer: 'above' },
+    ),
+  };
+}
 
 function onDocumentClick(event) {
   if (overflowButton.value?.contains?.(event.target)) return;
@@ -170,11 +188,15 @@ function onDocumentKeydown(event) {
   if (event.key === 'Escape') closePopover();
 }
 
-function togglePopover() {
+async function togglePopover() {
   popoverOpen.value = !popoverOpen.value;
   if (popoverOpen.value) {
     document.addEventListener('click', onDocumentClick);
     document.addEventListener('keydown', onDocumentKeydown);
+    document.addEventListener('scroll', positionPopover, true);
+    window.addEventListener('resize', positionPopover);
+    await nextTick();
+    positionPopover();
   } else {
     removePopoverListeners();
   }
@@ -193,6 +215,8 @@ function closePopover() {
 function removePopoverListeners() {
   document.removeEventListener('click', onDocumentClick);
   document.removeEventListener('keydown', onDocumentKeydown);
+  document.removeEventListener('scroll', positionPopover, true);
+  window.removeEventListener('resize', positionPopover);
 }
 
 onUnmounted(removePopoverListeners);
@@ -300,10 +324,8 @@ onUnmounted(removePopoverListeners);
 }
 
 .branch-switch-popover {
-  position: absolute;
-  top: calc(100% + 0.25rem);
-  right: 0;
-  z-index: 30;
+  position: fixed;
+  z-index: 1210;
   display: flex;
   flex-direction: column;
   min-width: 10rem;

@@ -8,6 +8,7 @@ const KILL_ESCALATION_MS = 2000;
 
 export async function *executeCodexCli(child, queryParams, options) {
   const state = new CliState(options.model, options.resume, options.abortController);
+  state.assign({ child });
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
@@ -153,8 +154,15 @@ function handleCliStdoutLine(line, state) {
   } catch {
     return;
   }
-  state.assign({ receivedJsonEvent: true });
   try {
+    if (!parsed || typeof parsed.type !== 'string') return;
+    state.assign({ receivedJsonEvent: true });
+    if (state.resume && parsed?.type === 'thread.started' && String(parsed.thread_id).toLowerCase() !== state.resume.toLowerCase()) {
+      const error = new Error(`Codex resumed unexpected thread ${parsed.thread_id}; requested ${state.resume}`);
+      error.code = 'CODEX_RESUME_MISMATCH';
+      try { state.child.kill('SIGKILL'); } catch { /* Child may have exited. */ }
+      throw error;
+    }
     const mapped = state.mapper.map(parsed);
     if (mapped.length > 0) state.pushEvents(mapped);
   } catch (error) {

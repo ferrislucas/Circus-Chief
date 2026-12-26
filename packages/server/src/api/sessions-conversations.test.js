@@ -266,6 +266,28 @@ describe('Sessions API - Conversation Routes (sessions-conversations.js)', () =>
       expect(conversations.getBySessionId(session.id)).toHaveLength(before);
       expect(broadcastToSession).not.toHaveBeenCalled();
     });
+    it.each([
+      ['draft autosave', () => sessions.update(session.id, { pendingPrompt: 'typed draft' }), 201],
+      ['new message', (conv) => messages.create(session.id, 'user', 'late', { conversationId: conv.id }), 409],
+      ['active conversation', () => conversations.create(session.id, 'Other', true), 409],
+      ['status', () => sessions.update(session.id, { status: 'error' }), 409],
+    ])('handles %s during preparation', async (_label, mutate, expected) => {
+      const conv = conversations.create(session.id, 'Source', true);
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id });
+      prepareNativeFork.mockImplementationOnce(async () => { mutate(conv); return { reason: 'Native forking failed' }; });
+      const before = conversations.getBySessionId(session.id).length;
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`).send({ messageId: reply.id });
+      expect(res.status).toBe(expected);
+      if (expected === 201) {
+        expect(res.body.forkMode).toBe('replay');
+        expect(conversations.getById(conv.id).isActive).toBe(false);
+        expect(conversations.getBySessionId(session.id)).toHaveLength(before + 1);
+        expect(broadcastToSession).toHaveBeenCalledOnce();
+      } else {
+        expect(conversations.getBySessionId(session.id)).toHaveLength(before + (_label === 'active conversation' ? 1 : 0));
+        expect(broadcastToSession).not.toHaveBeenCalled();
+      }
+    });
     it('creates an active fork through the selected reply without dispatching a turn', async () => {
       const conv = conversations.create(session.id, 'Source', true);
       messages.create(session.id, 'user', 'Question', { conversationId: conv.id });
