@@ -34,6 +34,7 @@ vi.mock('../composables/useApi.js', () => ({
 import CanvasFileViewer from './CanvasFileViewer.vue';
 import { api } from '../composables/useApi.js';
 import { useUiStore } from '../stores/ui.js';
+import { useCanvasStore } from '../stores/canvas.js';
 
 // Global helper to flush all async updates
 async function flushAll(wrapper) {
@@ -93,6 +94,22 @@ describe('CanvasFileViewer', () => {
   }
 
   describe('rendering', () => {
+    it('reloads content when a list refresh replaces the selected item with metadata', async () => {
+      const store = useCanvasStore();
+      const item = { id: '1', filename: 'test.md', type: 'markdown', content: 'Loaded' };
+      store.items = [item];
+      api.getCanvasItemContent.mockResolvedValueOnce({ content: 'Reloaded', data: null });
+      const wrapper = mountComponent({ item: store.items[0] });
+
+      store.items = [{ id: '1', filename: 'test.md', type: 'markdown' }];
+      await wrapper.setProps({ item: store.items[0] });
+      await flushAll(wrapper);
+
+      expect(api.getCanvasItemContent).toHaveBeenCalledWith('test-session', '1');
+      expect(store.items[0].content).toBe('Reloaded');
+      expect(wrapper.text()).toContain('Reloaded');
+    });
+
     it('displays filename in header', () => {
       const wrapper = mountComponent({
         item: { id: '1', filename: 'myfile.txt', type: 'text', content: 'Content', createdAt: Date.now() },
@@ -487,7 +504,6 @@ describe('CanvasFileViewer', () => {
     });
 
     it('calls endEditing when component unmounts while in edit mode', async () => {
-      const { useCanvasStore } = await import('../stores/canvas.js');
       const store = useCanvasStore();
       const endEditingSpy = vi.spyOn(store, 'endEditing');
 
@@ -574,7 +590,6 @@ describe('CanvasFileViewer', () => {
     });
 
     it('emits editingChange with editing:false on unmount while editing and calls endEditing', async () => {
-      const { useCanvasStore } = await import('../stores/canvas.js');
       const store = useCanvasStore();
       const endEditingSpy = vi.spyOn(store, 'endEditing');
 

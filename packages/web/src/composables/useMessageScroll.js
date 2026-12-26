@@ -11,7 +11,7 @@ import { ref, nextTick, onMounted, onUnmounted, watch } from 'vue';
  * @param {import('vue').Ref<HTMLElement|null>} [options.scrollContainer] - Optional alternate scroll container
  * @returns {Object} Scroll management utilities
  */
-export function useMessageScroll({ messages, partialText, activeConversationId, scrollContainer }) {
+export function useMessageScroll({ messages, partialText, activeConversationId, scrollContainer, stickyHeaderRef }) {
   const messagesContainer = ref(null);
   const isNearBottom = ref(true);
   const hasNewMessages = ref(false);
@@ -170,11 +170,28 @@ export function useMessageScroll({ messages, partialText, activeConversationId, 
       );
       if (!el) return;
 
-      // Scroll so the message is near the top of the visible area
-      const containerRect = scrollEl.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const scrollOffset = elRect.top - containerRect.top + scrollEl.scrollTop - 16;
-      scrollEl.scrollTop = scrollOffset;
+      // The root rectangle can already include the page scroll offset; subtracting it
+      // would count that offset twice. Its visible top is the viewport top.
+      const containerTop = scrollEl === document.documentElement ? 0 : scrollEl.getBoundingClientRect().top;
+      const header = stickyHeaderRef?.value;
+      let stickyInset = 0;
+      if (header) {
+        const style = window.getComputedStyle(header);
+        if (style.position === 'sticky' || style.position === 'fixed') {
+          const rect = header.getBoundingClientRect();
+          const pinnedTop = parseFloat(style.top);
+          // The computed top gives the pinned position even before the header sticks.
+          const pinnedBottom = Number.isFinite(pinnedTop) ? pinnedTop + rect.height : rect.bottom;
+          stickyInset = Math.max(0, pinnedBottom - containerTop);
+        }
+      }
+      const rawTop = el.getBoundingClientRect().top - containerTop + scrollEl.scrollTop - stickyInset - 16;
+      const targetTop = Math.min(Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight), Math.max(0, rawTop));
+      if (typeof scrollEl.scrollTo === 'function') {
+        scrollEl.scrollTo({ top: targetTop, behavior: 'instant' });
+      } else {
+        scrollEl.scrollTop = targetTop;
+      }
     });
   }
 

@@ -21,6 +21,7 @@
       :is-scheduled-draft="isScheduledDraft"
       :session-status="sessionsStore.currentSession?.status"
       :scroll-container-ref="scrollContainerRef"
+      :sticky-header-ref="stickyHeaderRef"
       @fork="handleForkMessage"
       @switch-fork="handleSwitchFork"
     />
@@ -160,6 +161,7 @@ import { useFollowUpModel } from '../composables/useFollowUpModel.js';
 const props = defineProps({
   sessionId: { type: String, required: true },
   scrollContainerRef: { type: Object, default: null },
+  stickyHeaderRef: { type: Object, default: null },
   hideNewConversation: { type: Boolean, default: false },
   /**
    * Initial scroll target after mount.

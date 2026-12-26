@@ -4,19 +4,20 @@ import os, pty, select, signal, socket, subprocess, sys, tempfile, time
 
 def process_state(pid):
     """Return a live process state, or None once it has stopped."""
-    if sys.platform.startswith('linux'):
-        try:
-            with open('/proc/%d/stat' % pid) as stat:
-                # The parenthesized command can contain spaces and parentheses.
-                state = stat.read().rpartition(')')[2].strip().split()[0]
-            return None if state == 'Z' else state
-        except FileNotFoundError:
-            return None
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return None
-    return 'present'
+    if not sys.platform.startswith('linux') or not os.path.exists('/proc/self/stat'):
+        return 'present'
+    try:
+        with open('/proc/%d/stat' % pid) as stat:
+            # The parenthesized command can contain spaces and parentheses.
+            state = stat.read().rpartition(')')[2].strip().split()[0]
+        return None if state == 'Z' else state
+    except FileNotFoundError:
+        return None  # The process exited between the two checks.
+
 
 with tempfile.TemporaryDirectory() as directory:
     mode = sys.argv[1] if len(sys.argv) > 1 else 'SIGINT'
@@ -70,6 +71,7 @@ with tempfile.TemporaryDirectory() as directory:
             if time.monotonic() >= deadline:
                 raise AssertionError('probe processes still live (pid: state): ' + str(live))
             time.sleep(0.05)
+
         assert sentinel.poll() is None, 'unrelated process was killed'
         sock = socket.socket()
         assert sock.connect_ex(('127.0.0.1', port)) != 0, 'server unexpectedly listening'

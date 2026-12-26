@@ -107,6 +107,7 @@ const props = defineProps({
   isScheduledDraft: { type: Boolean, default: false },
   sessionStatus: { type: String, default: null },
   scrollContainerRef: { type: Object, default: null },
+  stickyHeaderRef: { type: Object, default: null },
 });
 
 const emit = defineEmits(['fork', 'switch-fork']);
@@ -196,6 +197,7 @@ const { messagesContainer, isNearBottom, scrollToBottom, scrollToSendButton, scr
   partialText,
   activeConversationId: computed(() => sessionsStore.activeConversationId),
   scrollContainer: computed(() => props.scrollContainerRef),
+  stickyHeaderRef: computed(() => props.stickyHeaderRef),
 });
 
 const isUsersTurn = computed(() => props.sessionStatus === 'waiting' || props.sessionStatus === 'stopped' || props.sessionStatus === 'error');

@@ -226,6 +226,32 @@ async function flushAll(wrapper) {
 }
 
 describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6, AC-9, AC-17)', () => {
+  it('forwards the sticky header and retains fork and switch events', async () => {
+    seedConversations(rootConversation(), { id: 'conv-2', sessionId: 'sess-123', parentConversationId: 'conv-root' });
+    const header = document.createElement('div');
+    document.body.appendChild(header);
+    const MessagesStub = {
+      name: 'ConversationMessages',
+      props: ['stickyHeaderRef'],
+      emits: ['fork', 'switch-fork'],
+      template: '<div />',
+    };
+    const wrapper = mountTab({ stickyHeaderRef: header }, { ConversationMessages: MessagesStub });
+    await flushAll(wrapper);
+    const messages = wrapper.findComponent(MessagesStub);
+    expect(messages.props('stickyHeaderRef')).toBe(header);
+    messages.vm.$emit('fork', 'a1');
+    await flushAll(wrapper);
+    expect(fakeStore.branchConversation).toHaveBeenCalledWith('sess-123', 'conv-root', { messageId: 'a1' });
+    messages.vm.$emit('switch-fork', 'conv-2');
+    await flushAll(wrapper);
+    expect(fakeStore.switchConversation).toHaveBeenCalledWith('sess-123', 'conv-2');
+    const { useSessionControl } = await import('../composables/useSessionControl.js');
+    expect(useSessionControl().handleSend).not.toHaveBeenCalled();
+    wrapper.unmount();
+    header.remove();
+  });
+
   it('renders ConversationTabs instead of ConversationPanel when not scheduled for the future', async () => {
     seedConversations(rootConversation(), { id: 'conv-2', name: 'Fork', parentConversationId: 'conv-root', sessionId: 'sess-123' });
     const wrapper = mountTab();

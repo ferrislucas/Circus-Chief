@@ -123,7 +123,7 @@ vi.mock('../composables/useSessionPolling.js', () => ({
 vi.mock('./ConversationTab.vue', () => ({
   default: defineComponent({
     name: 'ConversationTab',
-    props: ['sessionId', 'scrollContainerRef', 'hideNewConversation', 'initialScrollTarget'],
+    props: ['sessionId', 'scrollContainerRef', 'stickyHeaderRef', 'hideNewConversation', 'initialScrollTarget'],
     emits: ['prompt-focus', 'prompt-blur'],
     setup(props) {
       return () => h('div', {
@@ -281,6 +281,12 @@ describe('SessionChatContent', () => {
     expect(conversation.props('hideNewConversation')).toBe(true);
     expect(conversation.props('initialScrollTarget')).toBe('latest-agent-turn');
     expect(conversation.props('scrollContainerRef')).toBeTruthy();
+  });
+
+  it.each(['embedded', 'overlay'])('passes the header element in %s mode', async (mode) => {
+    const wrapper = mountContent({ mode });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'ConversationTab' }).props('stickyHeaderRef')).toBe(wrapper.find('.overlay-header').element);
   });
 
   it('switches when sessionId prop changes and cleans up stores on unmount', async () => {
