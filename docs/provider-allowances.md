@@ -15,7 +15,7 @@ validated against real payloads before it is merged.
 | OpenAI / Codex | ChatGPT OAuth subscription | Codex app-server: local JSON-RPC rate-limit meter | `codex-app-server` |
 | Anthropic- or OpenAI-kind provider on a z.ai GLM Coding Plan host | API key | z.ai poll: provider quota endpoint, immediately then every five minutes | `zai-quota-poll` |
 | Meta / Muse | Meta login (`muse login`) | Muse usage probe: a short-lived `muse serve --no-session-log` micro-turn captures `usage/changed` (falling back to `usage/read`) | `provider` |
-| xAI / Grok Build | Host `grok login` (`cached_token`) | Grok billing read: `_x.ai/billing` on the session's ACP child after the turn | `provider` |
+| xAI / Grok Build | Host `grok login` (`cached_token`) | Grok billing read: `_x.ai/billing` on the session's ACP child after the turn, else `grok usage --json` | `provider` |
 | OpenAI-compatible provider | API key | OpenAI headers: documented `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, and `x-ratelimit-reset-*` response headers | `observed-header` |
 
 The OpenAI direct API adapter is a best-effort header observation path for
@@ -42,11 +42,34 @@ stream freshness window. Validated against `muse` 1.4.2 with sanitized
 
 The Grok billing read runs on the child that just finished the turn. It does
 not read `~/.grok/auth.json`, does not send an API key, and does not spend a
-prompt. Accepted payloads are `config.creditUsagePercent` (percentage only)
-and `usage.includedUsed` or `usage.totalUsed` against `monthlyLimit` (credits).
-Anything else leaves the indicator `unknown`. The checked-in fixtures are the
-published billing shapes; a live capture from the installed `grok` can tighten
-the parser, but an unrecognized response is never guessed.
+prompt. The child is asked for `_x.ai/billing`. ACP strips a leading
+underscore, so that spelling is the extension method; a method-not-found
+(`-32601`) is retried once as `x.ai/billing`. When the payload does not map,
+Circus runs `grok --no-auto-update usage --json` with the session child's
+command, working directory, and env. The CLI reads its own login through
+Grok's background service. A non-zero exit, timeout, or unparseable stdout
+leaves the indicator `unknown`. Stdout is not logged.
+
+Accepted billing payloads, in order:
+
+- `config.creditUsagePercent`, or a top-level `creditUsagePercent`. Remaining
+  percent is 100 minus the reported used percent. No credit balance is invented.
+- One `productUsage` row, or the single row whose product is Grok Build
+  (`PRODUCT_GROK_BUILD`, or a name containing both "grok" and "build").
+  Multiple unmatched rows are not summed.
+- `config.used` against `config.monthlyLimit`, or legacy `usage.includedUsed`
+  / `usage.totalUsed` against `monthlyLimit` (credits; a number or `{val}`).
+- Proto3 omits `creditUsagePercent` when it is 0. An active `currentPeriod`,
+  or `billingPeriodStart` / `billingPeriodEnd`, with that key absent is 0%
+  used (100% remaining) only when the payload also has no product rows and
+  no credit amounts. An explicit null percent is not treated as zero.
+  Ambiguous product rows are not summed and are not treated as unused.
+
+A percent wins over amounts when both are present. The `grok usage --json`
+document maps only when `status` is `ok` or absent and `usedPercent` is a
+finite number. `resetsAt`, when it is an ISO timestamp, is the reset.
+Anything else leaves the indicator `unknown`. Checked-in fixtures cover these
+shapes; an unrecognized response is never guessed.
 
 ## Configuration
 
