@@ -1,13 +1,14 @@
 <template>
   <div
     class="conversation-tab"
+    tabindex="-1"
     :class="{ 'connection-stale': isStale }"
   >
     <!-- Stale content badge -->
     <StaleBadge :is-stale="isStale" />
 
-    <!-- Unified Conversation Panel - selector + token display -->
-    <ConversationPanel
+    <!-- Conversation tab bar (FR-10–FR-15): tabs, rename/delete, `+` -->
+    <ConversationTabs
       v-if="!isScheduledForFuture"
       :session-id="sessionId"
       :hide-new-conversation="hideNewConversation"
@@ -21,6 +22,8 @@
       :session-status="sessionsStore.currentSession?.status"
       :scroll-container-ref="scrollContainerRef"
       :sticky-header-ref="stickyHeaderRef"
+      @fork="handleForkMessage"
+      @switch-fork="handleSwitchFork"
     />
 
     <!-- Todo drawer - only shows when todos exist -->
@@ -137,8 +140,9 @@ import { useScheduleStartNow } from '../composables/useScheduleStartNow.js';
 import { useConnectionStatus } from '../composables/useConnectionStatus.js';
 import { appendTemplatePromptValue, buildTemplateSettingsFields, resolveTemplateProviderId } from '../utils/templateApply.js';
 import TodoDrawer from './TodoDrawer.vue';
-import ConversationPanel from './ConversationPanel.vue';
+import ConversationTabs from './ConversationTabs.vue';
 import ConversationMessages from './ConversationMessages.vue';
+import { NATIVE_FORK_TOAST, REPLAY_FORK_TOAST } from '../utils/conversationForkHelpers.js';
 import InputForm from './InputForm.vue';
 import RunningState from './RunningState.vue';
 import ScheduleSessionModal from './ScheduleSessionModal.vue';
@@ -237,6 +241,7 @@ const {
   savePendingPrompt,
   flush: flushDraft,
   cancel: cancelDraft,
+  clear: clearDraft,
 } = useDraftSaving({
   input,
   canSendMessage: computed(() => canSendMessage.value),
@@ -699,6 +704,51 @@ async function handleAutoSendToggle(enabled) {
 async function handleTemplateChange(templateId) {
   try {
     await sessionsStore.updateNextTemplate(props.sessionId, templateId);
+  } catch (err) {
+    uiStore.error(err.message);
+  }
+}
+
+// ── Conversation fork actions (FR-2, FR-4, FR-6, AC-1, AC-3, AC-6) ──────────
+const isSessionBusy = computed(() => ['running', 'starting'].includes(sessionsStore.currentSession?.status));
+
+/**
+ * FR-2/FR-4: fork from a turn-final message — prompt-free (no modal, no agent
+ * dispatch). FR-6/AC-3: after the fork succeeds the composer is empty both
+ * locally AND durably — the session's saved pending draft is discarded
+ * (cancel → clear inputs → await the server-side clear → synchronize the
+ * local store copy, which must not depend on the session:updated socket
+ * round-trip). FR-30: the creation toast reflects the fork's mode (native
+ * copy vs transcript replay).
+ */
+async function handleForkMessage(messageId) {
+  const activeConversationId = sessionsStore.activeConversationId;
+  if (!activeConversationId || isSessionBusy.value) return;
+  try {
+    const fork = await sessionsStore.branchConversation(props.sessionId, activeConversationId, { messageId });
+    cancelDraft();
+    input.value = '';
+    attachedFiles.value = [];
+    inputFormRef.value?.clearFiles?.();
+    // Durably discard the saved draft (null PATCH). Never throws; a failure
+    // is logged and must not swallow the fork toast.
+    try {
+      await clearDraft();
+    } catch (err) {
+      console.error('Failed to clear the saved draft after forking:', err);
+    }
+    if (sessionsStore.currentSession?.id === props.sessionId) {
+      sessionsStore.currentSession.pendingPrompt = null;
+    }
+    uiStore.success(fork?.forkMode === 'replay' ? REPLAY_FORK_TOAST : NATIVE_FORK_TOAST);
+  } catch (err) {
+    uiStore.error(err.message);
+  }
+}
+
+async function handleSwitchFork(conversationId) {
+  try {
+    await sessionsStore.switchConversation(props.sessionId, conversationId);
   } catch (err) {
     uiStore.error(err.message);
   }

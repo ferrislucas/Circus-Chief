@@ -2,9 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { fileURLToPath } from 'url';
-import { CodexAdapter } from '../agents/adapters/CodexAdapter.js';
-import { createCodexSpawner } from './codexSpawnHelper.js';
 import { prepareContinueTurn } from './sessionTurnSetup.js';
 
 // Mock the SDK to prevent real API calls — capture queryParams for assertions
@@ -181,6 +178,15 @@ describe('buildQueryParams', () => {
     });
 
     expect(result.options.providerId).toBe('configured-openai-provider');
+  });
+
+  it('passes the active conversation handle to Codex query options', () => {
+    const result = buildQueryParams({
+      ...baseArgs(), agentType: 'codex', model: 'gpt-5.5',
+      resumeSessionId: 'thread-123',
+    });
+
+    expect(result.options.resume).toBe('thread-123');
   });
 
   it('builds Muse query options with model, effort, approval mode, and resume', () => {
@@ -705,7 +711,7 @@ describe('buildQueryParams agent-aware', () => {
     expect(buildQueryParams(args).options.sandboxMode).toBe('danger-full-access');
   });
 
-  it('codex: forwards resumeSessionId', () => {
+  it('codex: forwards resumeSessionId to options.resume (native thread resume, FR-24)', () => {
     const args = {
       ...baseArgs(),
       agentType: 'codex',
@@ -843,42 +849,35 @@ describe('createAgentForSession config forwarding', () => {
   });
 });
 
-// ── createAgentForSession E2E OpenAI allowance fixture scoping ─────────────
+// ── createAgentForSession Codex wiring (FR-34 / AC-21) ─────────────────────
 
-describe('createAgentForSession E2E OpenAI allowance fixture scoping', () => {
-  const FIXTURE_PATH = fileURLToPath(new URL('../../tests/fixtures/openai/allowance-headers.json', import.meta.url));
-  let savedEnv;
+describe('createAgentForSession codex wiring', () => {
+  let savedVcr;
 
   beforeEach(() => {
-    savedEnv = {
-      VCR_MODE: process.env.VCR_MODE,
-      FIXTURE: process.env.E2E_OPENAI_ALLOWANCE_FIXTURE,
-    };
+    savedVcr = process.env.VCR_MODE;
     process.env.VCR_MODE = 'replay';
-    process.env.E2E_OPENAI_ALLOWANCE_FIXTURE = FIXTURE_PATH;
   });
 
   afterEach(() => {
-    if (savedEnv.VCR_MODE !== undefined) process.env.VCR_MODE = savedEnv.VCR_MODE;
+    if (savedVcr !== undefined) process.env.VCR_MODE = savedVcr;
     else delete process.env.VCR_MODE;
-    if (savedEnv.FIXTURE !== undefined) process.env.E2E_OPENAI_ALLOWANCE_FIXTURE = savedEnv.FIXTURE;
-    else delete process.env.E2E_OPENAI_ALLOWANCE_FIXTURE;
+    delete process.env.USE_CODEX_DIRECT_API;
+    delete process.env.E2E_OPENAI_ALLOWANCE_FIXTURE;
   });
 
-  it('reroutes built-in default OpenAI codex sessions to the fixture client and skips VCR for them', () => {
+  it('always injects spawnCodexProcess and allowanceObserver for built-in OpenAI sessions', () => {
     const spy = vi.spyOn(agentGateway, 'createAgent');
     const agent = createAgentForSession('codex', {}, { providerId: 'openai-default' });
     expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
-      spawnCodexProcess: null,
-      openaiClientFactory: expect.any(Function),
+      spawnCodexProcess: expect.any(Function),
       allowanceObserver: expect.any(Function),
     }));
     spy.mockRestore();
-    // No VCR wrapper: the fixture exists to execute the production adapter.
-    expect(agent.agent.mode).toBeUndefined();
+    expect(agent.agent.mode).toBe('replay');
   });
 
-  it('keeps custom-provider codex sessions on the spawner and VCR replay', () => {
+  it('never injects openaiClientFactory for custom-provider codex sessions', () => {
     const spy = vi.spyOn(agentGateway, 'createAgent');
     const agent = createAgentForSession('codex', {}, { providerId: 'custom-e2e-provider' });
     expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
@@ -890,7 +889,22 @@ describe('createAgentForSession E2E OpenAI allowance fixture scoping', () => {
     expect(agent.agent.mode).toBe('replay');
   });
 
-  it('keeps claude-code sessions on VCR replay even with the fixture env exported', () => {
+  it('treats the retired USE_CODEX_DIRECT_API switch as inert', () => {
+    process.env.USE_CODEX_DIRECT_API = '1';
+    const spy = vi.spyOn(agentGateway, 'createAgent');
+    const agent = createAgentForSession('codex', {}, { providerId: 'openai-default' });
+    // Same CLI spawner + observer wiring, same VCR replay wrapping — the
+    // removed direct-API path cannot come back through the env var.
+    expect(spy).toHaveBeenCalledWith('codex', expect.objectContaining({
+      spawnCodexProcess: expect.any(Function),
+      allowanceObserver: expect.any(Function),
+    }));
+    expect(spy.mock.calls[0][1].openaiClientFactory).toBeUndefined();
+    spy.mockRestore();
+    expect(agent.agent.mode).toBe('replay');
+  });
+
+  it('keeps claude-code sessions on VCR replay', () => {
     const agent = createAgentForSession('claude-code');
     expect(agent.agent.mode).toBe('replay');
   });
@@ -1000,32 +1014,6 @@ describe('Phase 7: sessionExecution agent-type dispatch', () => {
     createAgentSpy.mockRestore();
   });
 
-  it('dispatches a real Codex resume and captures its configuration', async () => {
-    const id = '550e8400-e29b-41d4-a716-446655440000';
-    const captureFile = join(tempDir, 'spawn.jsonl');
-    const oldCapture = process.env.E2E_AGENT_SPAWN_CAPTURE_FILE;
-    process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;
-    const spawnCodexProcess = createCodexSpawner();
-    const spy = vi.spyOn(agentGateway, 'createAgent').mockReturnValue(new CodexAdapter({ spawnCodexProcess, probeCodexVersion: async () => '0.160.0' }));
-    try {
-      const project = projectRepo.create('Codex Native', tempDir);
-      const session = sessionRepo.create(project.id, 'Codex', 'initial', { agentType: 'codex', model: 'gpt-4o-test', mode: 'plan' });
-      sessionRepo.update(session.id, { lastExecutedModel: 'gpt-4o-test', lastExecutedProviderId: openaiProvider.id, providerId: openaiProvider.id });
-      const conversation = conversationRepo.create(session.id, 'Conversation');
-      conversationRepo.update(conversation.id, { claudeSessionId: id });
-      new MessageRepository().create(session.id, 'user', 'old '.repeat(5000), { conversationId: conversation.id });
-      await continueSession(session.id, 'new turn', tempDir, { model: 'gpt-4o-test' });
-      const record = JSON.parse(readFileSync(captureFile, 'utf8').trim());
-      expect(record.args).toEqual(expect.arrayContaining(['exec', 'resume', '--json', '--skip-git-repo-check', '-m', 'gpt-4o-test', '-c', 'sandbox_mode=read-only', 'approval_policy=never', id, '-']));
-      expect(record.args).not.toContain('--sandbox');
-      expect(conversationRepo.getById(conversation.id).claudeSessionId).toBe(id);
-    } finally {
-      spy.mockRestore();
-      if (oldCapture === undefined) delete process.env.E2E_AGENT_SPAWN_CAPTURE_FILE;
-      else process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = oldCapture;
-    }
-  });
-
   it('heals a missing Codex thread once and resumes the replacement on the next turn', async () => {
     const original = '550e8400-e29b-41d4-a716-446655440000';
     const replacement = '550e8400-e29b-41d4-a716-446655440001';
@@ -1061,31 +1049,6 @@ describe('Phase 7: sessionExecution agent-type dispatch', () => {
       expect(attempts).toHaveLength(3);
       expect(attempts[2].options.resume).toBe(replacement);
       expect(attempts[2].prompt).toBe('next turn');
-    } finally { spy.mockRestore(); }
-  });
-
-  it('replays legacy Codex handles without replacing persisted state', async () => {
-    let query;
-    const agent = {
-      supportsResume: () => true, needsConversationContext: () => false,
-      execute: vi.fn(async function* (params) {
-        query = params;
-        yield { type: 'system', subtype: 'init', session_id: '550e8400-e29b-41d4-a716-446655440002', model: 'gpt-4o-test' };
-        yield { type: 'result', subtype: 'success' };
-      }),
-    };
-    const spy = vi.spyOn(agentGateway, 'createAgent').mockReturnValue(agent);
-    try {
-      const project = projectRepo.create('Codex legacy', tempDir);
-      const session = sessionRepo.create(project.id, 'Codex', 'initial', { agentType: 'codex', model: 'gpt-4o-test' });
-      sessionRepo.update(session.id, { lastExecutedModel: 'gpt-4o-test', lastExecutedProviderId: openaiProvider.id, providerId: openaiProvider.id });
-      const conversation = conversationRepo.create(session.id, 'Conversation');
-      conversationRepo.update(conversation.id, { claudeSessionId: 'codex-123456' });
-      new MessageRepository().create(session.id, 'user', 'prior question', { conversationId: conversation.id });
-      await continueSession(session.id, 'follow up', tempDir, { model: 'gpt-4o-test' });
-      expect(query.options.resume).toBeUndefined();
-      expect(query.prompt).toContain('prior question');
-      expect(conversationRepo.getById(conversation.id).claudeSessionId).toBe('codex-123456');
     } finally { spy.mockRestore(); }
   });
 

@@ -3,6 +3,9 @@ import express from 'express';
 import { projects, sessions, messages, conversations } from '../database.js';
 import { createHttpTestServer } from '../../test/httpTestServer.js';
 
+vi.mock('../services/nativeFork.js', () => ({ prepareNativeFork: vi.fn() }));
+import { prepareNativeFork } from '../services/nativeFork.js';
+
 // Mock websocket before importing the router
 vi.mock('../websocket.js', () => ({
   broadcastToSession: vi.fn(),
@@ -28,6 +31,8 @@ vi.mock('../services/summaryService.js', () => ({
 
 // Import after mocks are set up
 import sessionsRouter from './sessions.js';
+import { continueSessionWithExistingMessage } from '../services/sessionManager.js';
+import { broadcastToSession } from '../websocket.js';
 
 describe('Sessions API - Conversation Routes (sessions-conversations.js)', () => {
   let app;
@@ -53,6 +58,25 @@ describe('Sessions API - Conversation Routes (sessions-conversations.js)', () =>
 
   afterEach(async () => {
     await closeServer?.();
+  });
+
+  it.each(['starting', 'running'])('preserves conversation identity while %s', async (status) => {
+    const source = conversations.create(session.id, 'Source', true);
+    const other = conversations.create(session.id, 'Other', false);
+    const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: source.id });
+    const before = conversations.getBySessionIdWithBranchInfo(session.id);
+    sessions.update(session.id, { status });
+    vi.clearAllMocks();
+
+    expect((await client.post(`/api/sessions/${session.id}/conversations`).send({})).status).toBe(400);
+    expect((await client.post(`/api/sessions/${session.id}/conversations/${source.id}/branch`).send({ messageId: reply.id })).status).toBe(400);
+    expect((await client.patch(`/api/sessions/${session.id}/conversations/${other.id}`).send({ isActive: true })).status).toBe(400);
+    expect((await client.delete(`/api/sessions/${session.id}/conversations/${source.id}`)).status).toBe(400);
+    expect(conversations.getBySessionIdWithBranchInfo(session.id)).toEqual(before);
+    expect(messages.getByConversationId(source.id).map(m => m.id)).toEqual([reply.id]);
+    expect(broadcastToSession).not.toHaveBeenCalled();
+    expect(continueSessionWithExistingMessage).not.toHaveBeenCalled();
+    expect((await client.patch(`/api/sessions/${session.id}/conversations/${source.id}`).send({ name: 'Renamed' })).status).toBe(200);
   });
 
   describe('GET /api/sessions/:id/conversations', () => {
@@ -200,6 +224,82 @@ describe('Sessions API - Conversation Routes (sessions-conversations.js)', () =>
   });
 
   describe('POST /api/sessions/:id/conversations/:convId/branch', () => {
+    it('finalizes a native fork and maps copied runtime IDs before broadcasting', async () => {
+      const conv = conversations.create(session.id, 'Source', true);
+      conversations.update(conv.id, { claudeSessionId: 'source-thread' });
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id, agentMessageId: 'source-reply' });
+      prepareNativeFork.mockResolvedValueOnce({ handle: 'child-thread', mapping: { 'source-reply': 'child-reply' } });
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`).send({ messageId: reply.id });
+      expect(res.status).toBe(201);
+      expect(prepareNativeFork).toHaveBeenCalledWith(expect.objectContaining({ handle: 'source-thread', messageId: 'source-reply', directory: '/tmp/test' }));
+      expect(res.body).toMatchObject({ forkMode: 'native', forkModeReason: null, claudeSessionId: 'child-thread' });
+      expect(messages.getByConversationId(res.body.id)[0].agentMessageId).toBe('child-reply');
+      expect(broadcastToSession).toHaveBeenCalledWith(session.id, expect.anything(), expect.objectContaining({ conversation: expect.objectContaining({ forkMode: 'native' }) }));
+      prepareNativeFork.mockResolvedValueOnce({ handle: 'grandchild-thread', mapping: { 'child-reply': 'grandchild-reply' } });
+      const copiedReply = messages.getByConversationId(res.body.id)[0];
+      const nested = await client.post(`/api/sessions/${session.id}/conversations/${res.body.id}/branch`).send({ messageId: copiedReply.id });
+      expect(prepareNativeFork).toHaveBeenLastCalledWith(expect.objectContaining({ handle: 'child-thread', messageId: 'child-reply' }));
+      expect(nested.body).toMatchObject({ forkMode: 'native', claudeSessionId: 'grandchild-thread' });
+      expect(messages.getByConversationId(nested.body.id)[0].agentMessageId).toBe('grandchild-reply');
+    });
+    it('falls back to replay when the mapping omits a copied assistant ID', async () => {
+      const conv = conversations.create(session.id, 'Source', true);
+      conversations.update(conv.id, { claudeSessionId: 'source-thread' });
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id, agentMessageId: 'source-reply' });
+      prepareNativeFork.mockResolvedValueOnce({ handle: 'child-thread', mapping: {} });
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`).send({ messageId: reply.id });
+      expect(res.body).toMatchObject({ forkMode: 'replay', forkModeReason: 'Native transcript mapping was incomplete', claudeSessionId: null });
+      expect(messages.getByConversationId(res.body.id)[0].agentMessageId).toBeNull();
+    });
+    it.each(['running', 'starting'])('does not create or broadcast a fork when the session becomes %s during preparation', async (status) => {
+      const conv = conversations.create(session.id, 'Source', true);
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id });
+      prepareNativeFork.mockImplementationOnce(async () => {
+        sessions.update(session.id, { status });
+        return { reason: 'Native forking failed' };
+      });
+      const before = conversations.getBySessionId(session.id).length;
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`).send({ messageId: reply.id });
+      expect(res.status).toBe(400);
+      expect(conversations.getById(conv.id).isActive).toBe(true);
+      expect(continueSessionWithExistingMessage).not.toHaveBeenCalled();
+      expect(conversations.getBySessionId(session.id)).toHaveLength(before);
+      expect(broadcastToSession).not.toHaveBeenCalled();
+    });
+    it.each([
+      ['draft autosave', () => sessions.update(session.id, { pendingPrompt: 'typed draft' }), 201],
+      ['new message', (conv) => messages.create(session.id, 'user', 'late', { conversationId: conv.id }), 409],
+      ['active conversation', () => conversations.create(session.id, 'Other', true), 409],
+      ['status', () => sessions.update(session.id, { status: 'error' }), 409],
+    ])('handles %s during preparation', async (_label, mutate, expected) => {
+      const conv = conversations.create(session.id, 'Source', true);
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id });
+      prepareNativeFork.mockImplementationOnce(async () => { mutate(conv); return { reason: 'Native forking failed' }; });
+      const before = conversations.getBySessionId(session.id).length;
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`).send({ messageId: reply.id });
+      expect(res.status).toBe(expected);
+      if (expected === 201) {
+        expect(res.body.forkMode).toBe('replay');
+        expect(conversations.getById(conv.id).isActive).toBe(false);
+        expect(conversations.getBySessionId(session.id)).toHaveLength(before + 1);
+        expect(broadcastToSession).toHaveBeenCalledOnce();
+      } else {
+        expect(conversations.getBySessionId(session.id)).toHaveLength(before + (_label === 'active conversation' ? 1 : 0));
+        expect(broadcastToSession).not.toHaveBeenCalled();
+      }
+    });
+    it('creates an active fork through the selected reply without dispatching a turn', async () => {
+      const conv = conversations.create(session.id, 'Source', true);
+      messages.create(session.id, 'user', 'Question', { conversationId: conv.id });
+      const reply = messages.create(session.id, 'assistant', 'Answer', { conversationId: conv.id });
+      const res = await client.post(`/api/sessions/${session.id}/conversations/${conv.id}/branch`)
+        .send({ messageId: reply.id });
+      expect(res.status).toBe(201);
+      expect(res.body.isActive).toBe(true);
+      expect(conversations.getById(conv.id).isActive).toBe(false);
+      expect(messages.getByConversationId(res.body.id).map(m => m.content)).toEqual(['Question', 'Answer']);
+      expect(continueSessionWithExistingMessage).not.toHaveBeenCalled();
+    });
     it('returns 400 when messageId is missing', async () => {
       const conv = conversations.create(session.id, 'Test', true);
 
@@ -211,7 +311,7 @@ describe('Sessions API - Conversation Routes (sessions-conversations.js)', () =>
       expect(res.body.error).toBe('messageId is required');
     });
 
-    it('returns 400 when prompt is missing', async () => {
+    it('returns 400 when the branch point is missing from the conversation', async () => {
       const conv = conversations.create(session.id, 'Test', true);
 
       const res = await client
@@ -219,7 +319,7 @@ describe('Sessions API - Conversation Routes (sessions-conversations.js)', () =>
         .send({ messageId: 'msg-1' });
 
       expect(res.status).toBe(400);
-      expect(res.body.error).toBe('prompt is required');
+      expect(res.body.error).toBe('Branch point message not found in conversation');
     });
 
     it('returns 400 when session is running', async () => {

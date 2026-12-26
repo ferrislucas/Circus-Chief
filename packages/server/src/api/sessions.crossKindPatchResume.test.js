@@ -80,7 +80,9 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
 
   /** Stub adapter mirroring the real kind's resume/context capabilities. */
   function stubAgentFor(kind) {
-    const resumable = kind !== 'codex';
+    // Every supported kind resumes natively (FR-24: Codex included); only
+    // grok/muse-style replay-only kinds would inject history themselves.
+    const resumable = kind !== 'muse';
     return {
       execute: vi.fn(async function* () {
         yield { type: 'assistant', text: 'reply' };
@@ -327,6 +329,34 @@ describe('Picker PATCH kind switch discards the native resume chain (Fix #1)', (
       expect(queryParams.options.resume).toBeUndefined();
       expect(queryParams.prompt.startsWith('<conversation_history>')).toBe(true);
       expect(queryParams.prompt).toContain('first answer');
+    } finally {
+      createAgentSpy.mockRestore();
+    }
+  });
+
+  it('codex continuation with a stored UUID thread resumes natively with a plain prompt (AC-15)', async () => {
+    const nativeThreadId = '0f0e8fa1-1c2b-4d3e-9f4a-5a6b7c8d9e0f';
+    const session = createStartedSessionWithResume({
+      name: 'Codex Native Resume', model: GPT_MODEL, providerId: openaiProvider.id, resumeId: nativeThreadId,
+    });
+
+    const createAgentSpy = vi.spyOn(agentGateway, 'createAgent').mockReturnValue(stubAgentFor('codex'));
+    try {
+      const { queryParams } = await prepareContinueTurn({
+        session: sessions.getById(session.id),
+        sessionId: session.id,
+        content: 'next codex turn',
+        workingDirectory: tempDir,
+        options: { model: GPT_MODEL, interactive: true },
+        controller: new AbortController(),
+      });
+
+      expect(createAgentSpy.mock.calls[0][0]).toBe('codex');
+      // Native thread resume: the stored UUID handle is forwarded (FR-24).
+      expect(queryParams.options.resume).toBe(nativeThreadId);
+      // No transcript preamble — the CLI restores context itself.
+      expect(queryParams.prompt.startsWith('<conversation_history>')).toBe(false);
+      expect(queryParams.prompt).toBe('next codex turn');
     } finally {
       createAgentSpy.mockRestore();
     }

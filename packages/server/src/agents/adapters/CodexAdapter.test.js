@@ -4,7 +4,7 @@ import { Readable, Writable } from 'stream';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { CodexAdapter, _resetCodexCliUnavailableForTests } from './CodexAdapter.js';
+import { CodexAdapter } from './CodexAdapter.js';
 import { BaseAgent } from '../BaseAgent.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -89,7 +89,6 @@ async function collect(gen) {
 
 describe('CodexAdapter', () => {
   beforeEach(() => {
-    _resetCodexCliUnavailableForTests();
     delete process.env.USE_CODEX_DIRECT_API;
   });
 
@@ -100,6 +99,73 @@ describe('CodexAdapter', () => {
   it('extends BaseAgent', () => {
     const adapter = new CodexAdapter();
     expect(adapter).toBeInstanceOf(BaseAgent);
+  });
+
+  it('resumes a stored CLI thread with options before positionals and the prompt on stdin', async () => {
+    const capture = { chunks: [] };
+    const threadId = '123e4567-e89b-42d3-a456-426614174000';
+    const spawn = vi.fn(() => createFakeChild({ stdoutLines: [JSON.stringify({ type: 'thread.started', thread_id: threadId })], captureStdin: capture }));
+    const controller = new AbortController();
+    const adapter = new CodexAdapter({ spawnCodexProcess: spawn });
+    await collect(adapter.execute({ prompt: 'next turn', options: {
+      resume: threadId, model: 'gpt-5.6', cwd: '/tmp', env: { OPENAI_API_KEY: 'test' },
+      abortController: controller, sandboxMode: 'workspace-write', effortLevel: 'high',
+    } }));
+    expect(spawn.mock.calls[0][0]).toMatchObject({ cwd: '/tmp', env: { OPENAI_API_KEY: 'test' }, signal: controller.signal });
+    const args = spawn.mock.calls[0][0].args;
+    // `codex exec resume [OPTIONS] [SESSION_ID] [PROMPT]` reads the prompt
+    // from stdin only via the trailing `-`; options must precede positionals.
+    expect(args).toEqual([
+      'exec',
+      'resume',
+      '--json',
+      '--skip-git-repo-check',
+      '-c', 'sandbox_mode=workspace-write',
+      '-c', 'approval_policy=never',
+      '-m', 'gpt-5.6',
+      '-c', 'model_reasoning_effort=high',
+      '-c', 'plan_mode_reasoning_effort=high',
+      threadId,
+      '-',
+    ]);
+    expect(args.at(-1)).toBe('-');
+    expect(args).not.toContain('--sandbox');
+    expect(capture.chunks.join('')).toBe('next turn');
+    expect(adapter.supportsResume()).toBe(true);
+  });
+
+  it('rejects synthetic non-UUID resume handles without spawning (legacy direct-API handle)', async () => {
+    const spawn = vi.fn(() => createFakeChild({ stdoutLines: loadFixture() }));
+    const adapter = new CodexAdapter({ spawnCodexProcess: spawn });
+    await expect(collect(adapter.execute({ prompt: 'next turn', options: {
+      resume: 'codex-1700000000000', model: 'gpt-5.6', cwd: '/tmp', env: { OPENAI_API_KEY: 'test' },
+      abortController: new AbortController(),
+    } }))).rejects.toMatchObject({ code: 'CODEX_RESUME_NOT_FOUND' });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('uses the CLI even when the obsolete direct API switch is set', async () => {
+    process.env.USE_CODEX_DIRECT_API = '1';
+    const spawnCodexProcess = vi.fn(() => createFakeChild({ stdoutLines: loadFixture() }));
+    const openaiClientFactory = vi.fn(() => { throw new Error('direct API must not run'); });
+    const adapter = new CodexAdapter({ spawnCodexProcess, openaiClientFactory });
+    await collect(adapter.execute({ prompt: 'hi', options: { model: 'gpt-4o', env: {} } }));
+    expect(spawnCodexProcess).toHaveBeenCalledOnce();
+    expect(openaiClientFactory).not.toHaveBeenCalled();
+  });
+
+  it('tries the CLI again after an ENOENT', async () => {
+    const spawnCodexProcess = vi.fn()
+      .mockImplementationOnce(() => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); })
+      .mockImplementationOnce(() => createFakeChild({ stdoutLines: loadFixture() }));
+    const adapter = new CodexAdapter({ spawnCodexProcess });
+    const query = { prompt: 'hi', options: { model: 'gpt-4o', env: {} } };
+    await expect(collect(adapter.execute(query))).rejects.toMatchObject({
+      code: 'CODEX_CLI_NOT_FOUND',
+      message: expect.stringContaining('codex login'),
+    });
+    await expect(collect(adapter.execute(query))).resolves.not.toHaveLength(0);
+    expect(spawnCodexProcess).toHaveBeenCalledTimes(2);
   });
 
   it('instance getCapabilities() returns the expected shape', () => {
@@ -162,6 +228,7 @@ describe('CodexAdapter', () => {
     expect(spawnArgs.args.slice(0, 5)).toEqual([
       'exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write',
     ]);
+    expect(spawnArgs.args).not.toContain('approval_policy=never');
     expect(spawnArgs.args).toContain('-m');
     expect(spawnArgs.args).toContain('gpt-4o');
   });
@@ -595,150 +662,6 @@ describe('CodexAdapter', () => {
     expect(result).toBeDefined();
 
     vi.useRealTimers();
-  });
-
-  it('Direct-API path: yields init, deltas, assistant, result with usage from stream', async () => {
-    process.env.USE_CODEX_DIRECT_API = '1';
-
-    const streamChunks = [
-      { choices: [{ delta: { content: 'Hel' } }] },
-      { choices: [{ delta: { content: 'lo' } }] },
-      { choices: [{ delta: {} }], usage: { prompt_tokens: 5, completion_tokens: 2 } },
-    ];
-
-    const fakeStream = {
-      controller: { abort: vi.fn() },
-      async *[Symbol.asyncIterator]() {
-        for (const c of streamChunks) yield c;
-      },
-    };
-
-    class FakeClient {
-      constructor() {
-        this.chat = {
-          completions: {
-            create: vi.fn(async () => fakeStream),
-          },
-        };
-      }
-    }
-
-    const client = new FakeClient();
-    const openaiClientFactory = () => client;
-
-    const adapter = new CodexAdapter({ openaiClientFactory });
-    const events = await collect(adapter.execute({
-      prompt: 'say hi',
-      options: {
-        model: 'gpt-4o-mini',
-        env: { OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: 'https://api.openai.com/v1' },
-        abortController: new AbortController(),
-        effortLevel: 'high',
-      },
-    }));
-
-    expect(events[0]).toMatchObject({ type: 'system', subtype: 'init', model: 'gpt-4o-mini' });
-    expect(events[1]).toMatchObject({
-      type: 'stream_event',
-      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Hel' } },
-    });
-    expect(events[2]).toMatchObject({
-      type: 'stream_event',
-      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'lo' } },
-    });
-    expect(events[3]).toMatchObject({
-      type: 'assistant',
-      message: { content: [{ type: 'text', text: 'Hello' }] },
-    });
-    expect(events[4]).toMatchObject({
-      type: 'result',
-      subtype: 'success',
-      usage: { input_tokens: 5, output_tokens: 2 },
-    });
-    expect(client.chat.completions.create).toHaveBeenCalledWith({
-      model: 'gpt-4o-mini',
-      messages: [{ role: 'user', content: 'say hi' }],
-      stream: true,
-    }, { signal: expect.any(AbortSignal) });
-  });
-
-  it('Direct-API path: ignores commitAttributionOverride without logging', async () => {
-    process.env.USE_CODEX_DIRECT_API = '1';
-    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-
-    const fakeStream = {
-      async *[Symbol.asyncIterator]() {
-        yield { choices: [{ delta: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
-      },
-    };
-    const client = {
-      chat: {
-        completions: {
-          create: vi.fn(async () => fakeStream),
-        },
-      },
-    };
-
-    const adapter = new CodexAdapter({ openaiClientFactory: () => client });
-    const events = await collect(adapter.execute({
-      prompt: 'say hi',
-      options: {
-        model: 'gpt-4o-mini',
-        env: { OPENAI_API_KEY: 'sk-test' },
-        commitAttributionOverride: 'Codex <noreply@openai.com>',
-        abortController: new AbortController(),
-      },
-    }));
-
-    expect(events.some((event) => event.type === 'result')).toBe(true);
-    expect(debugSpy).not.toHaveBeenCalled();
-    debugSpy.mockRestore();
-  });
-
-  it('Direct-API path: missing OPENAI_API_KEY and no factory → throws OPENAI_API_KEY_MISSING', async () => {
-    process.env.USE_CODEX_DIRECT_API = '1';
-    const savedKey = process.env.OPENAI_API_KEY;
-    delete process.env.OPENAI_API_KEY;
-
-    const adapter = new CodexAdapter();
-
-    let caught = null;
-    try {
-      await collect(adapter.execute({
-        prompt: 'hi',
-        options: {
-          model: 'gpt-4o-mini',
-          env: {},
-          abortController: new AbortController(),
-        },
-      }));
-    } catch (e) {
-      caught = e;
-    }
-
-    if (savedKey !== undefined) process.env.OPENAI_API_KEY = savedKey;
-
-    expect(caught).not.toBeNull();
-    expect(caught.code).toBe('OPENAI_API_KEY_MISSING');
-  });
-
-  it('Direct-API path: aborts while provider request creation is blocked', async () => {
-    process.env.USE_CODEX_DIRECT_API = '1';
-    const controller = new AbortController();
-    const create = vi.fn((_request, requestOptions) => new Promise((_resolve, reject) => {
-      requestOptions.signal.addEventListener('abort', () => reject(requestOptions.signal.reason), { once: true });
-    }));
-    const adapter = new CodexAdapter({ openaiClientFactory: () => ({ chat: { completions: { create } } }) });
-    const execution = collect(adapter.execute({
-      prompt: 'blocked request',
-      options: { model: 'gpt-4o-mini', env: { OPENAI_API_KEY: 'sk-test' }, abortController: controller },
-    }));
-
-    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
-    const lostClaim = new Error('Lane-entry claim ownership was lost');
-    controller.abort(lostClaim);
-
-    await expect(execution).rejects.toBe(lostClaim);
   });
 
   it('CLI path: command_execution and file_change events produce tool_result events', async () => {

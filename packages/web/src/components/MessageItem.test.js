@@ -35,7 +35,10 @@ function createMessage(overrides = {}) {
 }
 
 function mountComponent(props = {}) {
+  const scrollport = document.createElement('div');
+  document.body.appendChild(scrollport);
   return mount(MessageItem, {
+    attachTo: scrollport,
     props: {
       message: createMessage(),
       workLogs: [],
@@ -54,6 +57,7 @@ describe('MessageItem', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    document.body.innerHTML = '';
   });
 
   describe('rendering', () => {
@@ -265,6 +269,132 @@ describe('MessageItem', () => {
         message: createMessage({ role: 'user' }),
       });
       expect(wrapper.findComponent({ name: 'WorkLogPanel' }).exists()).toBe(false);
+    });
+  });
+
+  describe('fork icon (FR-1, AC-1)', () => {
+    it('renders a hover/focus-revealed fork button when canFork is true', () => {
+      const wrapper = mountComponent({
+        message: createMessage({ role: 'assistant' }),
+        canFork: true,
+      });
+      const forkButton = wrapper.find('[data-testid="fork-message-btn"]');
+      expect(forkButton.exists()).toBe(true);
+      expect(forkButton.attributes('title')).toBe('Fork conversation from here');
+      expect(forkButton.attributes('aria-label')).toBe('Fork conversation from here');
+    });
+
+    it('emits fork with the message id on click', async () => {
+      // wrapper.emitted() is unreliable with Vue 3 script-setup SFCs in this
+      // environment; listener props are the repo's event-assertion convention.
+      const onFork = vi.fn();
+      const wrapper = mountComponent({
+        message: createMessage({ id: 'msg-final', role: 'assistant' }),
+        canFork: true,
+        onFork,
+      });
+      await wrapper.find('[data-testid="fork-message-btn"]').trigger('click');
+      expect(onFork).toHaveBeenCalledWith('msg-final');
+    });
+
+    it('does not render the fork button by default (canFork false)', () => {
+      const wrapper = mountComponent({ message: createMessage({ role: 'assistant' }) });
+      expect(wrapper.find('[data-testid="fork-message-btn"]').exists()).toBe(false);
+    });
+  });
+
+  describe('branch-point switch icons (FR-16, FR-17, FR-18, AC-6)', () => {
+    const forkEntry = (id, name) => ({ conversation: { id }, name });
+
+    it('renders one always-visible switch button per fork (1-3 forks)', () => {
+      const wrapper = mountComponent({
+        message: createMessage({ role: 'assistant' }),
+        forkedConversations: [forkEntry('fork-a', '2nd conversation'), forkEntry('fork-b', 'Experiment')],
+      });
+      const buttons = wrapper.findAll('[data-testid="branch-switch-btn"]');
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0].attributes('title')).toBe('2nd conversation');
+      expect(buttons[0].attributes('aria-label')).toBe('2nd conversation');
+      expect(buttons[1].attributes('title')).toBe('Experiment');
+    });
+
+    it('emits switch-fork with the fork conversation id on click', async () => {
+      const onSwitchFork = vi.fn();
+      const wrapper = mountComponent({
+        message: createMessage({ role: 'assistant' }),
+        forkedConversations: [forkEntry('fork-a', '2nd conversation')],
+        onSwitchFork,
+      });
+      await wrapper.find('[data-testid="branch-switch-btn"]').trigger('click');
+      expect(onSwitchFork).toHaveBeenCalledWith('fork-a');
+    });
+
+    it('renders a fixed overflow popover outside the message scrollport and clamps it', async () => {
+      const wrapper = mountComponent({ message: createMessage({ role: 'assistant' }), forkedConversations: [1, 2, 3, 4].map(n => forkEntry(`fork-${n}`, `Fork ${n}`)) });
+      const button = wrapper.get('[data-testid="branch-switch-overflow-btn"]');
+      vi.spyOn(button.element, 'getBoundingClientRect').mockReturnValue({ top: 740, bottom: 760, left: 1000 });
+      const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 200, height: 100 });
+      await button.trigger('click');
+      const popover = document.body.querySelector('[data-testid="branch-switch-popover"]');
+      expect(popover.parentElement).toBe(document.body);
+      expect(wrapper.element.parentElement.contains(popover)).toBe(false);
+      expect(popover.style.position).toBe('fixed');
+      expect(parseFloat(popover.style.top)).toBeLessThan(740);
+      expect(parseFloat(popover.style.left)).toBeLessThanOrEqual(window.innerWidth - 200);
+      rect.mockRestore();
+    });
+
+    it('collapses more than three forks into a count badge with a popover', async () => {
+      const onSwitchFork = vi.fn();
+      const wrapper = mountComponent({
+        message: createMessage({ role: 'assistant' }),
+        forkedConversations: [
+          forkEntry('fork-a', '2nd conversation'),
+          forkEntry('fork-b', '3rd conversation'),
+          forkEntry('fork-c', '4th conversation'),
+          forkEntry('fork-d', '5th conversation'),
+        ],
+        onSwitchFork,
+      });
+      expect(wrapper.findAll('[data-testid="branch-switch-btn"]')).toHaveLength(0);
+      const overflow = wrapper.find('[data-testid="branch-switch-overflow-btn"]');
+      expect(overflow.exists()).toBe(true);
+      expect(overflow.text()).toContain('⑂');
+      expect(overflow.text()).toContain('4');
+
+      await overflow.trigger('click');
+      const popover = document.body.querySelector('[data-testid="branch-switch-popover"]');
+      expect(popover).not.toBeNull();
+      const items = popover.querySelectorAll('button');
+      expect(items).toHaveLength(4);
+      expect(items[0].textContent).toContain('2nd conversation');
+      expect(items[3].textContent).toContain('5th conversation');
+
+      items[2].click();
+      await wrapper.vm.$nextTick();
+      expect(onSwitchFork).toHaveBeenCalledWith('fork-c');
+      // Selecting an entry closes the popover.
+      expect(document.body.querySelector('[data-testid="branch-switch-popover"]')).toBeNull();
+    });
+
+    it('disables switch buttons while the session is busy', async () => {
+      const onSwitchFork = vi.fn();
+      const wrapper = mountComponent({
+        message: createMessage({ role: 'assistant' }),
+        forkedConversations: [forkEntry('fork-a', '2nd conversation')],
+        disableSwitch: true,
+        onSwitchFork,
+      });
+      const button = wrapper.find('[data-testid="branch-switch-btn"]');
+      expect(button.attributes('disabled')).toBeDefined();
+      await button.trigger('click');
+      expect(onSwitchFork).not.toHaveBeenCalled();
+    });
+
+    it('renders no switch icons without forks', () => {
+      const wrapper = mountComponent({ message: createMessage({ role: 'assistant' }) });
+      expect(wrapper.find('[data-testid="branch-switch-btn"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="branch-switch-overflow-btn"]').exists()).toBe(false);
     });
   });
 });

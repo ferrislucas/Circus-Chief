@@ -3,19 +3,14 @@ import { isE2ESpawnCaptureEnabled } from './e2eSpawnCapture.js';
 import { agentGateway } from '../agents/AgentGateway.js';
 import { LoggingAgentWrapper } from '../agents/LoggingAgentWrapper.js';
 import { VCRAgentAdapter } from '../agents/vcr/VCRAgentAdapter.js';
-import { createE2EOpenAIAllowanceClientFactory, isE2EOpenAIAllowanceFixtureEnabled } from './e2eOpenAIAllowanceFixture.js';
 import { getProviderAllowanceObserver } from './providerAllowanceServiceInstance.js';
 
 /**
  * Build adapter-specific defaults before the agent is created.
  *
- * `session` (when provided) scopes test-only dependency injection to the
- * sessions it targets — see createE2EOpenAIAllowanceClientFactory.
  */
-export function buildAgentConfig(agentType, session = null) {
+export function buildAgentConfig(agentType) {
   if (agentType === 'codex') {
-    const openaiClientFactory = createE2EOpenAIAllowanceClientFactory(session?.providerId);
-    if (openaiClientFactory) return { spawnCodexProcess: null, openaiClientFactory };
     return { spawnCodexProcess: createCodexSpawner() };
   }
   if (agentType === 'grok-build') return {};
@@ -68,8 +63,7 @@ export function createAgentForSession(agentType = 'claude-code', config = {}, se
   const mergedConfig = { ...buildAgentConfig(agentType, session), ...allowance, ...config };
   const baseAgent = agentGateway.createAgent(agentType, mergedConfig);
 
-  // Replay must not bypass the production adapter for allowance fixture sessions.
-  const agent = process.env.VCR_MODE && !isE2ESpawnCaptureEnabled() && !isE2EOpenAIAllowanceFixtureEnabled(mergedConfig)
+  const agent = process.env.VCR_MODE && !isE2ESpawnCaptureEnabled()
     ? new VCRAgentAdapter(baseAgent, { cassetteDir: 'tests/e2e/cassettes' })
     : baseAgent;
 

@@ -19,6 +19,7 @@ export class MessageRepository extends BaseRepository {
       toolUse: row.tool_use ? JSON.parse(row.tool_use) : null,
       timestamp: row.timestamp,
       model: row.model,
+      agentMessageId: row.agent_message_id ?? null,
     };
   }
 
@@ -31,15 +32,15 @@ export class MessageRepository extends BaseRepository {
    * @returns {Object} The created message
    */
   create(sessionId, role, content, options = {}) {
-    const { toolUse = null, conversationId = null, model = null } = options || {};
+    const { toolUse = null, conversationId = null, model = null, agentMessageId = null } = options || {};
     const id = databaseManager.generateId();
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO conversation_messages (id, session_id, conversation_id, role, content, tool_use, model, timestamp)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO conversation_messages (id, session_id, conversation_id, role, content, tool_use, model, timestamp, agent_message_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, sessionId, conversationId, role, content, toolUse ? JSON.stringify(toolUse) : null, model, now);
+      .run(id, sessionId, conversationId, role, content, toolUse ? JSON.stringify(toolUse) : null, model, now, role === 'assistant' ? agentMessageId : null);
     return this.getById(id);
   }
 
@@ -50,7 +51,7 @@ export class MessageRepository extends BaseRepository {
    */
   getBySessionId(sessionId) {
     const rows = this.db
-      .prepare('SELECT * FROM conversation_messages WHERE session_id = ? ORDER BY timestamp ASC')
+      .prepare('SELECT * FROM conversation_messages WHERE session_id = ? ORDER BY timestamp ASC, rowid ASC')
       .all(sessionId);
     return this.mapAll(rows);
   }
@@ -62,7 +63,7 @@ export class MessageRepository extends BaseRepository {
    */
   getByConversationId(conversationId) {
     const rows = this.db
-      .prepare('SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY timestamp ASC')
+      .prepare('SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY timestamp ASC, rowid ASC')
       .all(conversationId);
     return this.mapAll(rows);
   }

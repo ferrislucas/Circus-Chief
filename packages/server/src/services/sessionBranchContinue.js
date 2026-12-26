@@ -10,7 +10,6 @@
  * -> sessionManager`, so a static edge back would close that cycle (see the
  * `triggerStructuredTransitionAutomation` docs in kanbanService.js).
  */
-import { canResumeConversation } from './codexResumeEligibility.js';
 import { isTierRef } from '@circuschief/shared';
 import { sessions, conversations } from '../database.js';
 import { resolveDispatchProvider, resolveDurableProviderId, buildSessionEnv } from './sessionProvider.js';
@@ -204,7 +203,7 @@ function buildExistingMessageQueryParams({
   }
   let conversationContext = buildContextForType(conversationId, contextType);
 
-  const canResume = canResumeConversation(agentType, agent, conversation.claudeSessionId, modelChanged);
+  const canResume = conversation.claudeSessionId && !modelChanged && agent.supportsResume();
   // A resumable adapter also needs history until it has a usable native chain.
   if (!conversationContext && (agent.needsConversationContext() || (!canResume && agent.supportsResume()))) {
     conversationContext = buildConversationContextForContinuation(conversationId);

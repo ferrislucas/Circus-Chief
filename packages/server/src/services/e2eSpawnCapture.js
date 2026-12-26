@@ -225,14 +225,20 @@ function summarizeSpawnOptions(agentType, spawnOptions) {
     };
   }
 
-
-
   return {
     model: valueAfter(args, '-m'),
-    sandbox: valuesAfter(args, '-c').filter((value) => value.startsWith('sandbox_mode=')).at(-1)?.slice('sandbox_mode='.length)
-      ?? valueAfter(args, '--sandbox'),
+    sandbox: valueAfter(args, '--sandbox') ?? configValue(args, 'sandbox_mode'),
     config: valuesAfter(args, '-c'),
   };
+}
+
+// Resume turns pass the sandbox as `-c sandbox_mode=<mode>` instead of the
+// fresh-turn `--sandbox <mode>` flag; summarize both shapes identically.
+function configValue(args, key) {
+  const prefix = `${key}=`;
+  // Later `-c key=value` overrides win, mirroring CLI config precedence.
+  const value = valuesAfter(args, '-c').filter((entry) => entry.startsWith(prefix)).at(-1);
+  return value ? value.slice(prefix.length) : null;
 }
 
 function valueAfter(args, flag) {
@@ -240,8 +246,6 @@ function valueAfter(args, flag) {
   if (index === -1) return null;
   return args[index + 1] ?? null;
 }
-
-
 
 function valuesAfter(args, flag) {
   const values = [];

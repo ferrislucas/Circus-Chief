@@ -2,20 +2,22 @@
 """Exercise startup cancellation in a real controlling terminal (POSIX)."""
 import os, pty, select, signal, socket, subprocess, sys, tempfile, time
 
-def process_running(pid):
+def process_state(pid):
+    """Return a live process state, or None once it has stopped."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return False
-    # Linux can retain an orphaned zombie until its new parent reaps it.
-    # It has terminated even though kill(pid, 0) still succeeds.
-    if sys.platform != 'linux' or not os.path.exists('/proc/self/stat'):
-        return True
+        return None
+    if not sys.platform.startswith('linux') or not os.path.exists('/proc/self/stat'):
+        return 'present'
     try:
         with open('/proc/%d/stat' % pid) as stat:
-            return stat.read().rsplit(')', 1)[1].split()[0] != 'Z'
+            # The parenthesized command can contain spaces and parentheses.
+            state = stat.read().rpartition(')')[2].strip().split()[0]
+        return None if state == 'Z' else state
     except FileNotFoundError:
-        return False  # The process exited between the two checks.
+        return None  # The process exited between the two checks.
+
 
 with tempfile.TemporaryDirectory() as directory:
     mode = sys.argv[1] if len(sys.argv) > 1 else 'SIGINT'
@@ -60,15 +62,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert (mode + ' received, shutting down gracefully').encode() in output, output.decode(errors='replace')[-3000:]
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, str(status)
         deadline = time.monotonic() + 2
-        while any(process_running(child) for child in probe_pids) and time.monotonic() < deadline:
+        while True:
+            live = {}
+            for child in probe_pids:
+                state = process_state(child)
+                if state is not None: live[child] = state
+            if not live: break
+            if time.monotonic() >= deadline:
+                raise AssertionError('probe processes still live (pid: state): ' + str(live))
             time.sleep(0.05)
-        for child in probe_pids:
-            assert not process_running(child), 'probe process survived: ' + str(child)
+
         assert sentinel.poll() is None, 'unrelated process was killed'
         sock = socket.socket()
         assert sock.connect_ex(('127.0.0.1', port)) != 0, 'server unexpectedly listening'
         sock.close()
-        print('%s: exit 0 in %.3fs; probe processes gone; sentinel alive' % (mode, time.monotonic() - start))
+        print('%s: exit 0 in %.3fs; probe processes stopped; sentinel alive' % (mode, time.monotonic() - start))
     finally:
         if not reaped:
             try: os.kill(pid, signal.SIGKILL)

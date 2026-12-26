@@ -4130,7 +4130,7 @@ describe('Sessions Store', () => {
 
       api.branchConversation.mockResolvedValue(branchConversation);
       api.getConversationMessages.mockResolvedValue(branchMessages);
-      store.fetchWorkLogs = vi.fn().mockResolvedValue(undefined);
+      api.getSessionWorkLogs.mockResolvedValue({});
 
       // Call branchConversation
       const resultPromise = store.branchConversation('session-1', 'conv-main', { messageId: 'msg-1', prompt: 'Tell me a joke' });
@@ -4166,7 +4166,7 @@ describe('Sessions Store', () => {
 
       // Background fetches should have been called
       expect(api.getConversationMessages).toHaveBeenCalledWith('session-1', 'conv-branch');
-      expect(store.fetchWorkLogs).toHaveBeenCalledWith('session-1');
+      expect(api.getSessionWorkLogs).toHaveBeenCalledWith('session-1');
 
       // Messages should eventually be updated by background fetch
       expect(store.messages).toEqual(branchMessages);
@@ -4225,10 +4225,7 @@ describe('Sessions Store', () => {
 
       api.branchConversation.mockResolvedValue(branchConversation);
       api.getConversationMessages.mockRejectedValue(new Error('Failed to fetch messages'));
-      store.fetchWorkLogs = vi.fn().mockResolvedValue(undefined);
-
-      // Spy on console.error to verify error is logged but not thrown
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      api.getSessionWorkLogs.mockResolvedValue({});
 
       // Call branchConversation - should succeed despite message fetch failure
       const result = await store.branchConversation('session-1', 'conv-main', { messageId: 'msg-1', prompt: 'Test' });
@@ -4241,14 +4238,9 @@ describe('Sessions Store', () => {
       // Wait for background fetch to fail
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      // Error should be logged to console but not set in store.error
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'Failed to fetch messages for branch:',
-        expect.any(Error)
-      );
-      expect(store.error).toBeNull(); // No error in store - branch was created successfully
-
-      consoleSpy.mockRestore();
+      // The branch exists, but the history failure is visible to the user.
+      expect(store.error).toBe('Failed to fetch messages');
+      expect(store.messages).toEqual([]);
     });
 
     it('only updates messages if still on the branched conversation', async () => {

@@ -57,6 +57,16 @@ describe('sessionErrors conformance — fixture corpus (pinned real provider str
     messages.getBySessionId.mockReturnValue([]);
   });
 
+  it('pins the actionable missing Codex CLI error as terminal', () => {
+    const message = 'Codex CLI not found. Install it (`npm i -g @openai/codex@latest`), run `codex login`, and make sure `codex` is on PATH.';
+    const fixture = SESSION_ERROR_FIXTURES.find(row => row.message === message);
+    expect(fixture).toMatchObject({ failoverEligible: false, rescheduleTrigger: false });
+    const lower = message.toLowerCase();
+    expect(matchesTokenLimitError(lower)).toBe(false);
+    expect(matchesServiceError(lower)).toBe(false);
+    expect(matchesStartFailoverEligibleError(lower)).toBe(false);
+  });
+
   it('the corpus is non-empty and every row is well-formed', () => {
     expect(SESSION_ERROR_FIXTURES.length).toBeGreaterThan(0);
     for (const fixture of SESSION_ERROR_FIXTURES) {
