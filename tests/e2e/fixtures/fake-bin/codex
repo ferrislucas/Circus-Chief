@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "codex-cli 0.99.0 (fake e2e fixture)"
+exit 0

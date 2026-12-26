@@ -1,6 +1,12 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'fs';
-import { delimiter, join } from 'path';
+import { existsSync, readFileSync, statSync } from 'fs';
+import { join } from 'path';
 import { isSshAgentSocketAlive } from './loginShellEnv.js';
+// Single shared PATH-resolution rule — first-install detection and the parity
+// gate must resolve CLIs identically, so the implementation lives in one
+// module and parity keeps exporting the established names (thin re-exports).
+import { findExecutableOnPath, resolveLauncherAbsolutePath } from './executableResolution.js';
+
+export { findExecutableOnPath, resolveLauncherAbsolutePath };
 
 /**
  * Parity diagnostics for the Muse agent user-shell environment (FR-8,
@@ -48,37 +54,6 @@ function isScrubbedKey(key) {
 export const MIN_SECRET_VALUE_LENGTH = 4;
 
 /**
- * Resolve a binary against an env PATH (no shell-out). Returns the absolute
- * path or null. Never throws.
- * @param {Object} env
- * @param {string} name - Binary name or explicit path (honors MUSE_BIN-style).
- * @returns {string|null}
- */
-export function findExecutableOnPath(env, name) {
-  if (!name) return null;
-  try {
-    if (name.includes('/')) {
-      accessSync(name, constants.X_OK);
-      return name;
-    }
-    const separator = process.platform === 'win32' ? ';' : delimiter;
-    for (const dir of String(env?.PATH || '').split(separator)) {
-      if (!dir) continue;
-      const candidate = join(dir, name);
-      try {
-        accessSync(candidate, constants.X_OK);
-        return candidate;
-      } catch {
-        /* try next dir */
-      }
-    }
-  } catch {
-    /* fall through to null */
-  }
-  return null;
-}
-
-/**
  * Resolve a launcher (bare name like `muse`, or an explicit path) to the
  * absolute executable path it would run as under `env`. Explicit paths are
  * returned unchanged; an unresolvable bare name is returned unchanged too,
@@ -89,14 +64,10 @@ export function findExecutableOnPath(env, name) {
  * must resolve it through the derived host env first (the same env the
  * parity gate validated and the real spawn receives).
  *
- * @param {Object} env - The env whose PATH governs resolution.
- * @param {string} name - Launcher name or explicit path.
- * @returns {string|null}
+ * Implementation note: both exported resolvers now live in
+ * `executableResolution.js` and are re-exported above, so detection and
+ * parity keep one resolution rule.
  */
-export function resolveLauncherAbsolutePath(env, name) {
-  if (!name || name.includes('/')) return name;
-  return findExecutableOnPath(env, name) || name;
-}
 
 function dirExists(dir) {
   if (!dir) return false;

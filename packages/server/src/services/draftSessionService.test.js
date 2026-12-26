@@ -37,6 +37,12 @@ vi.mock('../database.js', () => ({
       'opus',
       'sonnet',
     ]),
+    // Availability resolution (finding #3): ownership + enablement lookups.
+    // No providers are seeded here, so ids owned by nobody keep the
+    // null-provider SDK-default convention.
+    getById: vi.fn(() => null),
+    getProviderByModelId: vi.fn(() => null),
+    getAll: vi.fn(() => []),
   },
 }));
 

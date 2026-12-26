@@ -4,7 +4,7 @@ import { execSync } from 'child_process';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { createApp } from './app.js';
-import { initDatabase, commandRuns, sessions, modelProviders } from './database.js';
+import { initDatabase, getDatabase, commandRuns, sessions, modelProviders } from './database.js';
 import { processCommandRunOutputCleanup } from './services/commandRunOutputCleanup.js';
 import { initWebSocket, webSocketManager, setCommandRunOutputAuthorizer } from './websocket.js';
 import { parseCliOptions } from './cli.js';
@@ -12,6 +12,7 @@ import { resolveStartupAuth } from './middleware/basicAuth.js';
 import { resolveTlsConfig } from './tls.js';
 import { startServer, prepareBindFailureHandler } from './startup.js';
 import { startWorkAfterEnvironment } from './startupWork.js';
+import { buildStartupWork } from './startupBootstrap.js';
 import { createShutdownHandler } from './shutdown.js';
 import { DEFAULT_SERVER_HOST } from '@circuschief/shared';
 import { settings } from './db/index.js';
@@ -274,7 +275,14 @@ installShutdownHandlers();
 // Warm the login-shell env probe once at startup so the first Muse turn
 // doesn't pay the ~2s shell-spawn cost. Failures fall back to the server
 // snapshot env (FR-13) and are logged by the probe itself.
-await startWorkAfterEnvironment({
+//
+// buildStartupWork inserts the first-install initialization between the
+// warm-up and the delivery steps: on a fresh database the built-in provider
+// catalog is decided (bounded CLI probes + commitFirstInstallDetection)
+// before the lane worker, scheduler, or HTTP listener accept any work. The
+// order is load-bearing — do not inline the options again.
+await startWorkAfterEnvironment(buildStartupWork({
+  db: getDatabase(),
   warm: warmLoginShellEnv,
   isShuttingDown,
   startLaneWorker: () => { if (preflight.workersEnabled) startLaneEntryRetryWorker(); },
@@ -289,4 +297,4 @@ await startWorkAfterEnvironment({
     selfSigned: tlsConfig.enabled && tlsConfig.source === 'self-signed',
     authEnabled: Boolean(authConfig),
   }),
-});
+}));

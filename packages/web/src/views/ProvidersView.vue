@@ -13,6 +13,9 @@
       Configure custom model providers to use the agent through alternative endpoints like AWS Bedrock,
       Google Vertex AI, or self-hosted proxies.
     </p>
+    <p class="page-description">
+      Initial detection records the setup-time CLI check; it does not verify login. You can change provider settings at any time.
+    </p>
 
     <div
       v-if="providersStore.loading"
@@ -91,6 +94,18 @@
         </div>
 
         <div class="provider-details">
+          <div
+            v-if="provider.enabled !== false && !(provider.models || []).some(model => model.enabled !== false)"
+            class="provider-detail"
+          >
+            Discover or configure models in Settings before selecting this provider.
+          </div>
+          <div
+            v-if="provider.isBuiltIn"
+            class="provider-detail"
+          >
+            <span class="detail-label">Initial detection: </span><span class="detail-value">{{ initialDetectionDescription(provider.initialDetection) }}</span>
+          </div>
           <div
             class="provider-detail"
           >
@@ -229,6 +244,17 @@ function getBuiltInProviderDescription(provider) {
   }
 
   return 'Uses official Anthropic API';
+}
+
+function initialDetectionDescription(result) {
+  if (result?.outcome === 'detected') return 'Detected';
+  if (result?.outcome === 'not_detected') {
+    return result.reason === 'not_executable' ? 'Not detected (not executable)' : 'Not detected (executable missing)';
+  }
+  if (result?.outcome === 'indeterminate') {
+    return result.reason === 'timeout' ? 'Indeterminate (check timed out)' : 'Indeterminate (check failed)';
+  }
+  return 'History unavailable';
 }
 
 async function toggleProvider(provider, enabled) {

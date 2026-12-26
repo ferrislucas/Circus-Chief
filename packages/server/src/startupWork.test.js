@@ -14,6 +14,34 @@ vi.mock('child_process', async (importOriginal) => {
 });
 
 describe('startup work readiness', () => {
+  it('waits for first-install initialization before delivering work', async () => {
+    let finish;
+    const initialize = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const worker = vi.fn();
+    const pending = startWorkAfterEnvironment({ warm: async () => {}, initialize, isShuttingDown: () => false, startLaneWorker: worker, startScheduler: worker, listen: worker });
+    await Promise.resolve();
+    expect(initialize).toHaveBeenCalledOnce();
+    expect(worker).not.toHaveBeenCalled();
+    finish();
+    await pending;
+    expect(worker).toHaveBeenCalledTimes(3);
+  });
+  it('rejects a startup order without an initialize step so omission cannot ship silently', async () => {
+    const worker = vi.fn();
+    const common = { warm: async () => {}, isShuttingDown: () => false, startLaneWorker: worker, startScheduler: worker, listen: worker };
+    await expect(startWorkAfterEnvironment(common)).rejects.toThrow(TypeError);
+    // And an explicit non-function is equally rejected before any work starts.
+    await expect(startWorkAfterEnvironment({ ...common, initialize: 'nope' })).rejects.toThrow(TypeError);
+    expect(worker).not.toHaveBeenCalled();
+  });
+  it('does not deliver work if initialization fails or shutdown occurs during it', async () => {
+    const worker = vi.fn();
+    const common = { warm: async () => {}, isShuttingDown: () => false, startLaneWorker: worker, startScheduler: worker, listen: worker };
+    await expect(startWorkAfterEnvironment({ ...common, initialize: async () => { throw new Error('persistence failed'); } })).rejects.toThrow('persistence failed');
+    let shuttingDown = false;
+    await startWorkAfterEnvironment({ ...common, isShuttingDown: () => shuttingDown, initialize: async () => { shuttingDown = true; } });
+    expect(worker).not.toHaveBeenCalled();
+  });
   it('starts workers and listening with the snapshot after a spawn failure', async () => {
     const previous = process.env.CIRCUS_CHIEF_NO_LOGIN_SHELL;
     delete process.env.CIRCUS_CHIEF_NO_LOGIN_SHELL;
@@ -29,7 +57,7 @@ describe('startup work readiness', () => {
     const listen = vi.fn();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await startWorkAfterEnvironment({ warm: warmLoginShellEnv, isShuttingDown: () => false, startLaneWorker: worker, startScheduler: worker, listen });
+      await startWorkAfterEnvironment({ warm: warmLoginShellEnv, isShuttingDown: () => false, startLaneWorker: worker, startScheduler: worker, listen, initialize: async () => {} });
       expect(worker).toHaveBeenCalledTimes(2);
       expect(listen).toHaveBeenCalledOnce();
       for (const env of environments) {
@@ -50,7 +78,7 @@ describe('startup work readiness', () => {
     const startLaneWorker = vi.fn();
     const startScheduler = vi.fn();
     const listen = vi.fn();
-    const pending = startWorkAfterEnvironment({ warm, isShuttingDown: () => false, startLaneWorker, startScheduler, listen });
+    const pending = startWorkAfterEnvironment({ warm, isShuttingDown: () => false, startLaneWorker, startScheduler, listen, initialize: async () => {} });
     expect(startLaneWorker).not.toHaveBeenCalled();
     expect(startScheduler).not.toHaveBeenCalled();
     expect(listen).not.toHaveBeenCalled();
@@ -71,7 +99,7 @@ describe('startup work readiness', () => {
     const environments = [];
     const deliver = () => environments.push(createRobustEnv({ PATH: '/explicit', GH_TOKEN: 'explicit-token' }));
     try {
-      const pending = startWorkAfterEnvironment({ warm: () => warmLoginShellEnv({ shell }), isShuttingDown: () => false, startLaneWorker: deliver, startScheduler: deliver, listen: () => {} });
+      const pending = startWorkAfterEnvironment({ warm: () => warmLoginShellEnv({ shell }), isShuttingDown: () => false, startLaneWorker: deliver, startScheduler: deliver, listen: () => {}, initialize: async () => {} });
       expect(environments).toHaveLength(0);
       await pending;
       expect(environments).toHaveLength(2);
@@ -92,7 +120,7 @@ describe('startup work readiness', () => {
     let finish;
     let shuttingDown = false;
     const worker = vi.fn();
-    const pending = startWorkAfterEnvironment({ warm: () => new Promise((resolve) => { finish = resolve; }), isShuttingDown: () => shuttingDown, startLaneWorker: worker, startScheduler: worker, listen: worker });
+    const pending = startWorkAfterEnvironment({ warm: () => new Promise((resolve) => { finish = resolve; }), isShuttingDown: () => shuttingDown, startLaneWorker: worker, startScheduler: worker, listen: worker, initialize: async () => {} });
     shuttingDown = true;
     finish();
     await pending;

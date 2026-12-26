@@ -5,6 +5,9 @@ vi.mock('../database.js', () => ({
     getProviderByModelId: vi.fn(),
     getAgentTypeForProvider: vi.fn(),
     getById: vi.fn(),
+    // The implicit system-default policy (null selections at dispatch)
+    // reads the live catalog; the facade default keeps it empty.
+    getAll: vi.fn(() => []),
   },
 }));
 
@@ -21,10 +24,113 @@ vi.mock('./nodeSpawnHelper.js', () => ({
 import { modelProviders } from '../database.js';
 import {
   resolveProviderFromModel,
+  resolveDispatchProvider,
   resolveAgentTypeFromModel,
   buildProviderEnv,
   buildSessionEnv,
 } from './sessionProvider.js';
+
+describe('concrete dispatch availability (finding #3)', () => {
+  const disabledProvider = {
+    id: 'openai-custom',
+    name: 'Custom OpenAI',
+    kind: 'openai',
+    isBuiltIn: false,
+    enabled: false,
+    models: [{ modelId: 'gpt-disabled', enabled: true }],
+  };
+
+  it('rejects dispatch through a since-disabled provider with a typed error', async () => {
+    modelProviders.getById.mockReturnValue(disabledProvider);
+    let caught;
+    try {
+      resolveDispatchProvider(null, null, 'gpt-disabled', 'openai-custom');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.name).toBe('ConcreteModelError');
+    expect(caught?.code).toBe('provider_disabled');
+    expect(caught?.message).toContain('openai-custom');
+  });
+
+  it('rejects dispatch through a disabled model row with a typed error', async () => {
+    modelProviders.getById.mockReturnValue({
+      ...disabledProvider,
+      enabled: true,
+      models: [{ modelId: 'gpt-disabled', enabled: false }],
+    });
+    let caught;
+    try {
+      resolveDispatchProvider(null, null, 'gpt-disabled', 'openai-custom');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).toBe('model_disabled');
+  });
+
+  it('rejects an explicit hint that does not own the model and never names a different provider', async () => {
+    modelProviders.getById.mockReturnValue(null);
+    let caught;
+    try {
+      resolveDispatchProvider(null, null, 'gpt-owned-elsewhere', 'not-the-owner');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).toBe('provider_mismatch');
+    expect(caught?.message).toContain('not-the-owner');
+  });
+
+  it('preserves the SDK-default convention for a validated built-in Anthropic alias and rejects a disabled owner', async () => {
+    modelProviders.getById.mockImplementation((id) => (
+      id === 'anthropic-default'
+        ? { id: 'anthropic-default', kind: 'anthropic', isBuiltIn: true, enabled: true, models: [] }
+        : null
+    ));
+    modelProviders.getProviderByModelId.mockReturnValue(null);
+    expect(resolveDispatchProvider(null, null, 'sonnet', null).provider).toBeNull();
+
+    modelProviders.getById.mockImplementation((id) => (
+      id === 'anthropic-default'
+        ? { id: 'anthropic-default', kind: 'anthropic', isBuiltIn: true, enabled: false, models: [] }
+        : null
+    ));
+    let caught;
+    try {
+      resolveDispatchProvider(null, null, 'sonnet', null);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).toBe('provider_disabled');
+    expect(caught?.message).toContain('anthropic-default');
+  });
+
+  it('rejects a fully implicit null selection when no usable system default exists', async () => {
+    modelProviders.getAll.mockReturnValue([]);
+    let caught;
+    try {
+      resolveDispatchProvider(null, null, null, null);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.name).toBe('ConcreteModelError');
+    expect(caught?.message).toMatch(/no enabled provider/i);
+  });
+
+  it('lets a fully implicit null selection dispatch when the policy finds a usable provider', async () => {
+    // The policy sees an enabled OpenAI provider with a selectable model.
+    modelProviders.getAll.mockReturnValue([{
+      id: 'openai-default', name: 'OpenAI (Official)', kind: 'openai', isBuiltIn: true, enabled: true,
+      models: [{ modelId: 'gpt-5.2', enabled: true, sortOrder: 0, removedAt: null }],
+    }]);
+    modelProviders.getById.mockImplementation((id) => (
+      id === 'anthropic-default'
+        ? { id: 'anthropic-default', kind: 'anthropic', isBuiltIn: true, enabled: true, models: [] }
+        : null
+    ));
+    modelProviders.getProviderByModelId.mockReturnValue(null);
+    expect(() => resolveDispatchProvider(null, null, null, null)).not.toThrow();
+  });
+});
 
 describe('sessionProvider', () => {
   const savedMaxThinkingTokens = process.env.MAX_THINKING_TOKENS;

@@ -12,8 +12,12 @@ import {
 } from './projects-session-helpers.js';
 import { validateGitSettings } from './projects-helpers.js';
 import { validateDefaultModelAndProvider, validateModelAndProvider } from './model-validation.js';
+import { resolveUsableSystemDefault } from '../services/defaultModelPolicy.js';
 import { withTimeout, TimeoutError } from '../services/promiseUtils.js';
 import { classifyGitError } from '../services/gitService.js';
+
+const NO_USABLE_MODEL_MESSAGE =
+  'No enabled provider has a selectable model — enable a provider or run model discovery in Provider settings';
 
 /**
  * Validate the resolved model+provider pair. Ownership is enforced only for
@@ -21,12 +25,20 @@ import { classifyGitError } from '../services/gitService.js';
  * chosen against the provider, so a providerId-only request keeps its
  * provider (session metadata, e.g. MRU recency) instead of being rejected
  * against — or silently dropped for — the default model.
+ *
+ * A fully implicit selection (no model anywhere in the cascade, no explicit
+ * provider) that resolves to no usable model fails with an actionable 400
+ * before any session row is created or any agent dispatched (AC13) — it
+ * never dispatches through a disabled fallback.
  */
 function validateModelSelection(config, reqBody) {
   const modelExplicit = Object.hasOwn(reqBody, 'model') && reqBody.model !== '' && reqBody.model !== undefined;
   const providerExplicit = Object.hasOwn(reqBody, 'providerId') && reqBody.providerId !== '' && reqBody.providerId !== undefined;
   if (modelExplicit) {
     return validateModelAndProvider(config.model, isTierRef(config.model) ? null : config.providerId);
+  }
+  if (config.model == null && !providerExplicit && !resolveUsableSystemDefault()) {
+    return { error: NO_USABLE_MODEL_MESSAGE };
   }
   return validateDefaultModelAndProvider(config.model, config.providerId, { providerExplicit });
 }

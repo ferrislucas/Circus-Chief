@@ -34,6 +34,9 @@
       >
         {{ emptyLabel }}
       </option>
+      <option v-if="unavailableConcreteSelection" :value="selectedModel" disabled>
+        {{ selectedModel }} (unavailable — choose a replacement)
+      </option>
       <!-- Tiers optgroup (shown only when selectable tiers exist, plus a
            disabled stale binding so existing settings remain legible). -->
       <optgroup v-if="tiersWithMembers.length > 0 || isStaleTierRef" label="Model Tiers">
@@ -54,7 +57,7 @@
         :data-agent-type="agentTypeFor(provider)"
       >
         <option v-if="!provider.models?.length && provider.kind === 'xai'" disabled value="">
-          Install Grok Build and run grok login
+          Configure models in provider settings
         </option>
         <option
           v-for="model in provider.models"
@@ -69,6 +72,15 @@
         </option>
       </optgroup>
     </select>
+    <p v-if="showSetupHelp" class="model-setup-help">
+      <template v-if="sortedProviders.length === 0">
+        No providers are enabled. Enable or configure a provider, or install a supported runtime.
+      </template>
+      <template v-else>
+        No selectable models are available. Discover or configure models for an enabled provider.
+      </template>
+      <a href="/settings/providers">Provider settings</a>
+    </p>
     <span
       v-if="isUnknownModel"
       class="unknown-model-badge"
@@ -83,11 +95,16 @@ import { useProvidersStore } from '../stores/providers.js';
 import { useTiersStore, isTierRef } from '../stores/tiers.js';
 import { optionKey, parseOptionKey } from './modelSelectorOptions.js';
 import {
-  resolveDefaultModelId,
+  agentTypeForProvider,
+  agentLabelForProvider,
+  providerHasSelectableModels,
+  resolveDefaultModelPair,
   tierDisplayName,
   tierDisplayTitle,
   tierIsStale,
   tierSupportsProviderKinds,
+  withCustomModelsHidden,
+  withDisabledModelsHidden,
 } from './modelSelectorTiers.js';
 
 const props = defineProps({
@@ -203,22 +220,12 @@ function isValidModelId(modelId) {
   return validModelIds.value.has(modelId);
 }
 
-// Map a provider kind to an agent type. Default to 'claude-code' when `kind`
-// is absent so legacy providers (pre-Phase-1) keep their Claude Code grouping.
-function agentTypeFor(provider) {
-  if (provider?.kind === 'openai') return 'codex';
-  if (provider?.kind === 'meta') return 'muse';
-  if (provider?.kind === 'xai') return 'grok-build';
-  return 'claude-code';
-}
-
-function agentLabelFor(provider) {
-  const type = agentTypeFor(provider);
-  if (type === 'codex') return 'Codex';
-  if (type === 'muse') return 'Muse';
-  if (type === 'grok-build') return 'Grok Build';
-  return 'Claude Code';
-}
+// The kind → agent mapping lives in modelSelectorTiers.js as the single
+// shared rule (agentTypeForProvider / agentLabelForProvider). 'claude-code'
+// is the default when `kind` is absent, so legacy providers (pre-Phase-1)
+// keep their Claude Code grouping.
+const agentTypeFor = agentTypeForProvider;
+const agentLabelFor = agentLabelForProvider;
 
 // Sort providers by:
 //   1) Agent type: Claude Code first, then Muse, Grok Build, and Codex
@@ -242,6 +249,11 @@ const sortedProviders = computed(() => {
   });
   return list;
 });
+
+const showSetupHelp = computed(() => !props.allowEmpty
+  && (providersStore.loaded || providersStore.providers.length > 0)
+  && tiersWithMembers.value.length === 0
+  && !sortedProviders.value.some(providerHasSelectableModels));
 
 const visibleProviders = computed(() => {
   const customModelIds = new Set();
@@ -386,39 +398,11 @@ const duplicateModelIds = computed(() => {
   return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([modelId]) => modelId));
 });
 
-function withCustomModelsHidden(provider, customModelIds) {
-  return {
-    ...provider,
-    models: (provider.models || []).filter((model) => !customModelIds.has(model.modelId)),
-  };
-}
-
-// Disabled choices stay valid for historical sessions, but are hidden from
-// new selections. Explicit preservation either keeps a session usable or
-// renders a configuration form's stored choice as read-only.
-function withDisabledModelsHidden(provider, keepModelIds, markPreservedUnavailable = false) {
-  return {
-    ...provider,
-    models: (provider.models || [])
-      // Defense in depth for an old/corrupt provider catalog: this value is a
-      // serialized tier binding, never a selectable concrete model id.
-      .filter((model) => !isTierRef(model.modelId))
-      .filter((model) => model.enabled !== false || keepModelIds.has(model.modelId))
-      .map((model) => (
-        markPreservedUnavailable && model.enabled === false && keepModelIds.has(model.modelId)
-          ? { ...model, unavailable: true }
-          : model
-      )),
-  };
-}
-
-// Default model resolution honours Phase 6 rules:
-//   - Prefer the first built-in Anthropic provider's sonnet (or first) model.
-//   - If NO Anthropic providers exist at all, return null rather than silently
-//     selecting a Codex model (Codex has no "default" concept in the UI yet).
-// Default-model resolution lives in the shared selection module so session
-// init paths resolve the same fallback (see resolveDefaultModelId).
-const defaultModel = computed(() => resolveDefaultModelId(providersStore.providers));
+// Default resolution is the shared implicit-default policy (FRD 8): one
+// usable (model, provider) pair across selector, form, and server — or null,
+// which leaves the selection empty for the setup guidance. Never a hardcoded
+// Claude literal (AC11).
+const defaultModelPair = computed(() => resolveDefaultModelPair(providersStore.providers));
 
 // Track if we've already initialized (to prevent default model from overriding after init)
 const hasInitialized = ref(false);
@@ -490,8 +474,11 @@ const isUnknownModel = computed(() => {
   return !isValidModelId(resolveModelId(props.modelValue));
 });
 
-// Computed that ALWAYS returns a valid model ID for the select element
-// This ensures the select never shows empty, even before providers load
+const unavailableConcreteSelection = computed(() => Boolean(
+  selectedModel.value && !isTierRef(selectedModel.value)
+  && !findVisibleOption(selectedModel.value, props.providerId || selectedProviderId.value)
+));
+
 const effectiveSelectedModel = computed(() => {
   // When allowEmpty is true and the value is empty/null, return empty string
   if (props.allowEmpty && (!selectedModel.value || selectedModel.value === '')) return '';
@@ -499,13 +486,10 @@ const effectiveSelectedModel = computed(() => {
   // option. This documents the stale binding without offering it as a new
   // selection or silently displaying an unrelated default model.
   if (isTierRef(selectedModel.value) && isStaleTierRef.value) return selectedModel.value;
-  // First, try the current selectedModel if it's valid
-  if (selectedModel.value && isValidModelId(selectedModel.value)) {
-    return selectedModel.value;
-  }
-  // Fall back to default model
-  if (defaultModel.value) {
-    return defaultModel.value;
+  if (selectedModel.value) return selectedModel.value;
+  // Fall back to the implicit default pair's model (or stay empty).
+  if (defaultModelPair.value?.modelId) {
+    return defaultModelPair.value.modelId;
   }
   // Last resort: return whatever we have (will show empty if no options loaded yet)
   return selectedModel.value;
@@ -573,8 +557,7 @@ function syncSelectionFromProviders() {
   // Non-empty value that doesn't resolve to any current option — e.g. a model
   // id retired from the catalog. Don't silently overwrite the parent's stored
   // value with the default; surface the orphan via the isUnknownModel badge so
-  // the staleness is visible. Display still falls back to the default through
-  // the effectiveSelectedModel/effectiveSelectedKey computeds.
+  // the staleness is visible in the select and badge.
   if (props.modelValue) {
     selectedModel.value = resolveModelId(props.modelValue);
     return;
@@ -618,11 +601,19 @@ function applyResolvedModel(resolvedModel) {
   }
 }
 
+// Apply the implicit default pair: the (model, providerId) pair stays atomic,
+// so both halves are emitted together (AC11) — the parent never ends up with
+// a model bound to a different (or null) provider than the default's owner.
 function applyDefaultModel() {
-  if (!defaultModel.value || selectedModel.value === defaultModel.value) return;
-  selectedModel.value = defaultModel.value;
-  selectedProviderId.value = findVisibleOption(defaultModel.value)?.provider.id || null;
-  emit(EVT_UPDATE_MODEL_VALUE, defaultModel.value);
+  const pair = defaultModelPair.value;
+  if (!pair?.modelId || selectedModel.value === pair.modelId) return;
+  selectedModel.value = pair.modelId;
+  const option = findVisibleOption(pair.modelId);
+  selectedProviderId.value = option?.provider.id || pair.providerId || null;
+  emit(EVT_UPDATE_MODEL_VALUE, pair.modelId);
+  if (selectedProviderId.value !== props.providerId) {
+    emit(EVT_UPDATE_PROVIDER_ID, selectedProviderId.value);
+  }
 }
 
 // NOTE: Removed defaultModel watcher - it should not override after initialization
@@ -707,7 +698,20 @@ function optionLabel(provider, model) {
 .model-selector {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.model-setup-help {
+  flex-basis: 100%;
+  color: var(--color-text-soft);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.model-setup-help a {
+  color: var(--color-primary);
+  text-decoration: underline;
 }
 
 .unknown-model-badge {

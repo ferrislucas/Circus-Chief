@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { getAttachmentsDir } from '../src/db/AttachmentRepository.js';
+import { resolveUsableSystemDefault } from '../src/services/defaultModelPolicy.js';
 
 // Create a temp directory for testing disk file operations
 let testTempDir;
@@ -219,7 +220,10 @@ describe('File Attachments API', () => {
         })
         .expect(201);
 
-      // Verify runSession was called with attachments
+      // Verify runSession was called with attachments. An implicit (no
+      // model in the request) selection resolves the shared usable system
+      // default from the enabled catalog instead of dispatching null.
+      const implicit = resolveUsableSystemDefault();
       expect(runSession).toHaveBeenCalledWith(
         expect.any(String), // sessionId
         'Analyze this', // prompt
@@ -232,8 +236,8 @@ describe('File Attachments API', () => {
               mimeType: 'text/plain',
             }),
           ]),
-          model: null,
-          providerId: null,
+          model: implicit?.modelId ?? null,
+          providerId: implicit?.providerId ?? null,
         })
       );
     });

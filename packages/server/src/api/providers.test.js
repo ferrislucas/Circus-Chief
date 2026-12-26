@@ -47,11 +47,44 @@ import providersRouter from './providers.js';
 import { broadcastToSession, broadcastToProject, broadcast } from '../websocket.js';
 import { SessionTemplateRepository } from '../db/SessionTemplateRepository.js';
 import { databaseManager } from '../db/DatabaseManager.js';
+import { FIRST_INSTALL_DETECTION_KEY } from '../db/firstInstallState.js';
 
 describe('Providers API', () => {
   let app;
   let testProviderId;
   let testModelId;
+
+  it('returns sanitized initial detection history and retains it after a toggle', async () => {
+    const db = databaseManager.get();
+    const before = db.prepare('SELECT value, updated_at FROM app_settings WHERE key = ?').get(FIRST_INSTALL_DETECTION_KEY);
+    const original = modelProviders.getById('openai-default').enabled;
+    const report = { 'openai-default': { outcome: 'indeterminate', reason: 'timeout', secret: 'do not expose' } };
+    db.prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run(FIRST_INSTALL_DETECTION_KEY, JSON.stringify({ v: 1, state: 'complete', report }), Date.now());
+    try {
+      const list = await request(app).get('/api/providers').expect(200);
+      expect(list.body.find((p) => p.id === 'openai-default').initialDetection).toEqual({ outcome: 'indeterminate', reason: 'timeout' });
+      const updated = await request(app).patch('/api/providers/openai-default').send({ enabled: !original }).expect(200);
+      expect(updated.body.initialDetection).toEqual({ outcome: 'indeterminate', reason: 'timeout' });
+      expect(JSON.parse(db.prepare('SELECT value FROM app_settings WHERE key = ?').get(FIRST_INSTALL_DETECTION_KEY).value).report).toEqual(report);
+    } finally {
+      modelProviders.update('openai-default', { enabled: original });
+      if (before) db.prepare('UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?').run(before.value, before.updated_at, FIRST_INSTALL_DETECTION_KEY);
+      else db.prepare('DELETE FROM app_settings WHERE key = ?').run(FIRST_INSTALL_DETECTION_KEY);
+    }
+  });
+
+  it('reports unavailable history for existing installations without a completed report', async () => {
+    const db = databaseManager.get();
+    const before = db.prepare('SELECT value, updated_at FROM app_settings WHERE key = ?').get(FIRST_INSTALL_DETECTION_KEY);
+    db.prepare('DELETE FROM app_settings WHERE key = ?').run(FIRST_INSTALL_DETECTION_KEY);
+    try {
+      const response = await request(app).get('/api/providers/openai-default').expect(200);
+      expect(response.body.initialDetection).toBeNull();
+    } finally {
+      if (before) db.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)').run(FIRST_INSTALL_DETECTION_KEY, before.value, before.updated_at);
+    }
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();

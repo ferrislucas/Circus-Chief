@@ -14,6 +14,7 @@ import {
 } from './streamEventHandler.js';
 import { shouldRescheduleOnError, _checkProactiveReschedule } from './sessionErrors.js';
 import { assertConcreteStartModel } from './tierIdentity.js';
+import { assertConcretePairUsable } from './concreteModelAvailability.js';
 import { _dispatchStartPath } from './sessionTierFailover.js';
 import { shouldRethrowForTierFailover, reportTierMemberFailureHealth } from './tierFailureHealth.js';
 import { schedulerService } from './schedulerService.js';
@@ -63,8 +64,14 @@ function resolveTierAttemptOwner(effectiveModel, providerHint) {
   return { provider: owner, providerMetadata: owner };
 }
 
-// Legacy model-id lookup, scoped to concrete non-tier bindings.
+// Legacy model-id lookup, scoped to concrete non-tier bindings. The
+// availability recheck (finding #3) runs FIRST: the resolved pair must be
+// dispatchable now (enabled provider owning an enabled model) or a typed
+// ConcreteModelError surfaces as a visible, actionable session error —
+// never a silent dispatch through a disabled owner, and never a mutation of
+// the stored configuration (preserved for repair).
 function resolveLegacyStartProvider(effectiveModel, providerHint) {
+  assertConcretePairUsable(effectiveModel, providerHint);
   return {
     provider: resolveProviderFromModel(effectiveModel, providerHint),
     providerMetadata: resolveProviderMetadataFromModel(effectiveModel, providerHint),

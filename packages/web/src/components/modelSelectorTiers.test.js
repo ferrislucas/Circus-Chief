@@ -4,6 +4,7 @@ import {
   isTierSelectable,
   normalizeModelProviderPair,
   resolveDefaultModelId,
+  resolveDefaultModelPair,
   tierDisplayName,
   tierDisplayTitle,
   tierIsStale,
@@ -128,9 +129,32 @@ describe('model selector tier helpers', () => {
     expect(normalizeModelProviderPair(null, 'p-openai')).toEqual({ model: null, providerId: 'p-openai' });
   });
 
+  it('resolves a usable pair from an OpenAI-only catalog (AC11 — one implicit default everywhere)', () => {
+    const openaiOnly = [
+      { id: 'openai-default', kind: 'openai', isBuiltIn: true, enabled: true, models: [{ modelId: 'gpt-5.2', enabled: true }] },
+    ];
+    expect(resolveDefaultModelId(openaiOnly)).toBe('gpt-5.2');
+    expect(resolveDefaultModelPair(openaiOnly)).toEqual({ modelId: 'gpt-5.2', providerId: 'openai-default' });
+  });
+
+  it('carries provider identity and skips providers without selectable models (AC12)', () => {
+    // Detected xAI with an empty catalog is skipped, not defaulted into.
+    expect(resolveDefaultModelPair([
+      { id: 'xai-default', kind: 'xai', isBuiltIn: true, enabled: true, models: [] },
+    ])).toBeNull();
+    // Disabled models do not qualify; a lower-priority provider does.
+    expect(resolveDefaultModelPair([
+      { id: 'anthropic-default', kind: 'anthropic', isBuiltIn: true, enabled: true, models: [{ modelId: 'claude-s', tier: 'sonnet', enabled: false }] },
+      { id: 'openai-default', kind: 'openai', isBuiltIn: true, enabled: true, models: [{ modelId: 'gpt-5.2', enabled: true }] },
+    ])).toEqual({ modelId: 'gpt-5.2', providerId: 'openai-default' });
+    // Disabled provider skipped.
+    expect(resolveDefaultModelPair([
+      { id: 'anthropic-default', kind: 'anthropic', isBuiltIn: true, enabled: false, models: [{ modelId: 'claude-s', tier: 'sonnet', enabled: true }] },
+    ])).toBeNull();
+  });
+
   it('resolves the default model like the selector fallback', () => {
     expect(resolveDefaultModelId([])).toBeNull();
-    expect(resolveDefaultModelId([{ id: 'x', kind: 'openai', enabled: true, models: [{ modelId: 'gpt-5' }] }])).toBeNull();
     const providers = [
       {
         id: 'custom', kind: 'anthropic', enabled: true,
@@ -152,21 +176,21 @@ describe('model selector tier helpers', () => {
     expect(resolveDefaultModelId([{ id: 'legacy', models: [{ modelId: 'm-legacy' }] }])).toBe('m-legacy');
   });
 
-  it('never defaults to a Meta/Muse provider (origin/main selected Claude-Code only)', () => {
+  it('resolves lower-preference kinds in FRD order when no higher kind qualifies', () => {
     const metaOnly = [
       {
         id: 'meta-builtin', kind: 'meta', isBuiltIn: true, enabled: true,
         models: [{ modelId: 'muse-model', enabled: true }],
       },
     ];
-    // No enabled Anthropic provider → null, matching origin/main's
-    // `agentTypeFor(provider) === 'claude-code'` default.
-    expect(resolveDefaultModelId(metaOnly)).toBeNull();
-    // Disabled Anthropic + enabled Meta → still null (Meta never qualifies).
+    // Anthropic → OpenAI → Meta → xAI: a Meta-only catalog resolves the Muse
+    // model (FRD 8 order), never a hardcoded Claude literal.
+    expect(resolveDefaultModelId(metaOnly)).toBe('muse-model');
+    // A disabled Anthropic provider is skipped, so Meta qualifies.
     expect(resolveDefaultModelId([
       { id: 'off', kind: 'anthropic', enabled: false, models: [{ modelId: 'm' }] },
       ...metaOnly,
-    ])).toBeNull();
+    ])).toBe('muse-model');
   });
 
   it('prefers an Anthropic provider over an enabled built-in Meta provider', () => {

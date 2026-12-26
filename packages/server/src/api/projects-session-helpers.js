@@ -1,4 +1,5 @@
 import { sessions, sessionTemplates, attachments } from '../database.js';
+import { resolveUsableSystemDefault } from '../services/defaultModelPolicy.js';
 import * as slashCommandService from '../services/slashCommandService.js';
 import { setupGitForSession } from '../services/gitSessionSetup.js';
 import { resolveCommitAttributionOverrideForModel } from '../services/sessionProvider.js';
@@ -163,6 +164,29 @@ export function resolveStartImmediately(body, projectDefs, systemDefaults) {
 }
 
 /**
+ * The fully-implicit branch of the model/provider cascade: system defaults
+ * first, then the shared usable-default policy. An explicitly supplied
+ * providerId keeps provider-only semantics (no invented model) — the same
+ * rule as the old null-system-default path.
+ * @param {{ explicitProviderId: string|null|undefined, systemModel: *, systemProviderId: string|null }} params
+ * @returns {{ model: string|null, providerId: string|null }}
+ */
+function resolveImplicitSelection({ explicitProviderId, systemModel, systemProviderId }) {
+  if (explicitProviderId !== undefined) {
+    return { model: systemModel || null, providerId: explicitProviderId };
+  }
+  if (systemModel) {
+    return { model: systemModel, providerId: systemProviderId ?? null };
+  }
+  if (systemProviderId) {
+    return { model: null, providerId: systemProviderId };
+  }
+  const implicit = resolveUsableSystemDefault();
+  if (!implicit) return { model: null, providerId: null };
+  return { model: implicit.modelId, providerId: implicit.providerId };
+}
+
+/**
  * Build session configuration from request body, project defaults, and system defaults.
  * @param {object} body - The request body
  * @param {object|null} projectDefs - Project-level defaults
@@ -184,11 +208,19 @@ export function prepareSessionConfig(body, projectDefs, systemDefaults) {
   // creation persists the provider as session metadata). Tier bindings still
   // resolve downstream — a tier-ref model always clears the provider in
   // validatePreparedConfig.
+  //
+  // When the whole cascade yields no model (no body model, no project
+  // default, null system default), the shared implicit-default policy
+  // (FRD 8) resolves one usable (model, provider) pair from the live
+  // catalog — an OpenAI-only install dispatches the OpenAI model, not a
+  // Claude alias. Nothing is persisted as a project/system override; the
+  // pair lands on the session row only. With no usable provider the pair
+  // stays null and validation below fails the request with guidance (AC13).
   const selection = body.model !== undefined
     ? { model: body.model, providerId: explicitProviderId ?? null }
     : projectDefs?.model != null
       ? { model: projectDefs.model, providerId: explicitProviderId !== undefined ? explicitProviderId : (projectProviderId ?? null) }
-      : { model: systemDefaults.model || null, providerId: explicitProviderId !== undefined ? explicitProviderId : (systemProviderId ?? null) };
+      : resolveImplicitSelection({ explicitProviderId, systemModel: systemDefaults.model, systemProviderId });
 
   return {
     prompt: body.prompt,

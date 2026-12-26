@@ -4,6 +4,7 @@ import { logProviderEnv } from './providerEnvLog.js';
 import { isTierRef } from '@circuschief/shared';
 import { resolveActiveModel } from './tierResolutionService.js';
 import { validateExactTierMember } from './tierIdentity.js';
+import { assertConcretePairUsable } from './concreteModelAvailability.js';
 
 /**
  * Resolve the explicit provider named by `providerId`, but only when it
@@ -82,7 +83,12 @@ export function resolveTierMemberProvider(modelId, providerId) {
  * existing tier binding) resolve STRICTLY: the hint must name the exact owner
  * or a typed `TierIdentityError` is thrown — never a cross-provider fallback,
  * never SDK defaults. All other (concrete-model) bindings keep the legacy
- * {@link resolveProviderFromModel} fallback for backward compatibility.
+ * {@link resolveProviderFromModel} fallback for backward compatibility — but
+ * only after the availability recheck (finding #3): the resolved pair must be
+ * dispatchable NOW (enabled provider owning an enabled model), or a typed
+ * `ConcreteModelError` stops the dispatch with the stored configuration
+ * preserved for repair. Anthropic's null-provider SDK convention applies
+ * only after the real built-in owner validates.
  *
  * @param {Object} session - Current session row (for the bound `model`).
  * @param {string|null} requestedModel - Explicit model override, if any.
@@ -90,6 +96,7 @@ export function resolveTierMemberProvider(modelId, providerId) {
  * @param {string|null} providerIdHint - Provider hint from tier resolution.
  * @returns {{ provider: Object|null, providerMetadata: Object|null }}
  * @throws {TierIdentityError} For tier-derived bindings with a stale hint.
+ * @throws {ConcreteModelError} When the concrete pair is not dispatchable.
  */
 export function resolveDispatchProvider(session, requestedModel, effectiveModel, providerIdHint) {
   const tierDerived = Boolean(
@@ -100,6 +107,7 @@ export function resolveDispatchProvider(session, requestedModel, effectiveModel,
     const provider = resolveTierMemberProvider(effectiveModel, providerIdHint);
     return { provider, providerMetadata: provider };
   }
+  assertConcretePairUsable(effectiveModel, providerIdHint);
   return {
     provider: resolveProviderFromModel(effectiveModel, providerIdHint),
     providerMetadata: resolveProviderMetadataFromModel(effectiveModel, providerIdHint),

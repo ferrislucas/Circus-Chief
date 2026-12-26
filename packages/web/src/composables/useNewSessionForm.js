@@ -1,6 +1,17 @@
 import { ref, nextTick } from 'vue';
 import { generateWorktreeBranch, DEFAULT_RESCHEDULE_DELAY_MINUTES, isTierRef } from '@circuschief/shared';
-import { normalizeModelProviderPair } from '../components/modelSelectorTiers.js';
+import { normalizeModelProviderPair, resolveDefaultModelPair } from '../components/modelSelectorTiers.js';
+import { useProvidersStore } from '../stores/providers.js';
+
+/**
+ * Resolve the implicit (model, providerId) default pair from the live
+ * provider catalog via the shared policy, or null when nothing qualifies —
+ * never a hardcoded Claude literal (AC11/AC13).
+ */
+export function resolveImplicitDefaultPair() {
+  const providersStore = useProvidersStore();
+  return resolveDefaultModelPair(providersStore.providers);
+}
 
 /**
  * Composable for managing new session form state and defaults.
@@ -47,22 +58,31 @@ export function useNewSessionForm(storageKey) {
    * Apply project defaults to form fields.
    * @param {object} defaults - The project defaults object
    */
-  function applyProjectDefaults(defaults) {
-    if (defaults.mode) {
-      mode.value = defaults.mode;
-      usingDefaults.value.mode = true;
-    }
+  /** The model/provider branch of defaults application (pair stays atomic). */
+  function applyModelDefaults(defaults) {
     if (defaults.model) {
       // A tier-bound default never propagates a concrete provider hint.
       const pair = normalizeModelProviderPair(defaults.model, defaults.providerId || null);
       model.value = pair.model;
       providerId.value = pair.providerId;
-      usingDefaults.value.model = true;
     } else {
-      model.value = 'sonnet';
-      providerId.value = null;
-      usingDefaults.value.model = true;
+      // No explicit default: resolve the shared implicit pair (Codex-only
+      // installs get the Codex model, not 'sonnet'), or leave the selection
+      // empty when nothing qualifies (AC13) — the selector's setup guidance
+      // explains the next step.
+      const implicit = resolveImplicitDefaultPair();
+      model.value = implicit?.modelId ?? null;
+      providerId.value = implicit?.providerId ?? null;
     }
+    usingDefaults.value.model = true;
+  }
+
+  function applyProjectDefaults(defaults) {
+    if (defaults.mode) {
+      mode.value = defaults.mode;
+      usingDefaults.value.mode = true;
+    }
+    applyModelDefaults(defaults);
     if (defaults.thinkingEnabled !== null && defaults.thinkingEnabled !== undefined) {
       thinkingEnabled.value = defaults.thinkingEnabled;
       usingDefaults.value.thinkingEnabled = true;

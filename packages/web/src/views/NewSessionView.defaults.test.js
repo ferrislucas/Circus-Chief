@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
+import { mount, flushPromises } from '@vue/test-utils';
+import NewSessionView from './NewSessionView.vue';
+import { useProvidersStore } from '../stores/providers.js';
+import { useProjectDefaultsStore } from '../stores/projectDefaults.js';
 
 // Mock the stores
 vi.mock('../stores/projectDefaults.js', () => ({
@@ -62,6 +66,7 @@ vi.mock('../composables/useApi.js', () => ({
       isGitRepo: true,
       currentBranch: 'main',
     }),
+    getWorkspaceCardsForPicker: vi.fn().mockResolvedValue({ workspaces: [] }),
     getProjectSessionDefaults: vi.fn(),
     updateProjectSessionDefaults: vi.fn(),
   },
@@ -640,6 +645,69 @@ describe('NewSessionView - Defaults Integration', () => {
       };
 
       expect(defaults.model).toBe('claude-opus-4-20250514');
+    });
+  });
+
+  describe('implicit model default on mount (one usable default everywhere — AC11..AC13)', () => {
+    const openaiOnly = [{
+      id: 'openai-default',
+      name: 'OpenAI (Official)',
+      kind: 'openai',
+      isBuiltIn: true,
+      enabled: true,
+      models: [{ id: 'openai-row', modelId: 'gpt-5.2', displayName: 'GPT 5.2', providerId: 'openai-default' }],
+    }];
+
+    async function mountView() {
+      const wrapper = mount(NewSessionView, {
+        global: { stubs: { RouterLink: true } },
+      });
+      await flushPromises();
+      await nextTick();
+      return wrapper;
+    }
+
+    function selectorModel(wrapper) {
+      return wrapper.findComponent({ name: 'ModelSelector' }).props('modelValue');
+    }
+
+    it('resolves the OpenAI pair when there are no project defaults and OpenAI is the only usable provider (AC11)', async () => {
+      setActivePinia(createPinia());
+      useProvidersStore().providers = openaiOnly;
+      useProjectDefaultsStore.mockImplementation(() => ({
+        fetchDefaults: vi.fn().mockResolvedValue(undefined),
+        getDefaultsForProject: () => null,
+      }));
+      const wrapper = await mountView();
+      // The Codex-only install must NOT put 'sonnet' into the form.
+      expect(selectorModel(wrapper)).toBe('gpt-5.2');
+    });
+
+    it('still resolves an implicit pair when the defaults lookup fails', async () => {
+      setActivePinia(createPinia());
+      useProvidersStore().providers = openaiOnly;
+      useProjectDefaultsStore.mockImplementation(() => ({
+        fetchDefaults: vi.fn().mockRejectedValue(new Error('defaults unavailable')),
+        getDefaultsForProject: () => null,
+      }));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const wrapper = await mountView();
+        expect(selectorModel(wrapper)).toBe('gpt-5.2');
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('leaves the model empty with no usable provider — it never invents a Claude selection (AC13)', async () => {
+      setActivePinia(createPinia());
+      useProvidersStore().providers = [];
+      useProjectDefaultsStore.mockImplementation(() => ({
+        fetchDefaults: vi.fn().mockResolvedValue(undefined),
+        getDefaultsForProject: () => null,
+      }));
+      const wrapper = await mountView();
+      expect(selectorModel(wrapper)).toBeNull();
     });
   });
 });

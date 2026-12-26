@@ -97,6 +97,23 @@ test.describe('OpenAI built-in catalog lifecycle defaults', () => {
   });
 
   test('an existing session already using the retired gpt-5.5 keeps showing and selecting it (AC7 historical continuity)', async ({ page }) => {
+    // Historical continuity simulates the real lifecycle: the session was
+    // created while gpt-5.5 was still enabled, and the model was disabled
+    // afterwards. Creating a NEW session on a disabled model is now a 400
+    // (finding #3), so the fixture enables the row first and re-disables it
+    // once the session row exists.
+    const providerResponse = await fetch(`${API_URL}/api/providers`).then((r) => r.json());
+    const openai = providerResponse.find((p: any) => p.id === 'openai-default');
+    expect(openai).toBeTruthy();
+    // The models PATCH addresses rows by ROW id, not model-id string.
+    const gpt55Row = openai.models.find((m: any) => m.modelId === 'gpt-5.5');
+    expect(gpt55Row).toBeTruthy();
+    const enableResponse = await fetch(`${API_URL}/api/providers/openai-default/models/${gpt55Row.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(enableResponse.ok).toBe(true);
     const session = await seedSession(project.id, {
       prompt: 'Existing session pinned to retired gpt-5.5',
       model: 'gpt-5.5',
@@ -104,6 +121,12 @@ test.describe('OpenAI built-in catalog lifecycle defaults', () => {
       gitMode: 'current',
       gitBranch: 'main',
     });
+    const disableResponse = await fetch(`${API_URL}/api/providers/openai-default/models/${gpt55Row.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disableResponse.ok).toBe(true);
     await waitForSessionReady(session.id);
 
     await page.goto(`/sessions/${session.id}/summary`);

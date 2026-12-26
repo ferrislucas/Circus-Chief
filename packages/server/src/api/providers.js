@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { modelProviders } from '../database.js';
+import { databaseManager, modelProviders } from '../database.js';
+import { readFirstInstallDetection } from '../db/firstInstallState.js';
 import {
   COMMIT_ATTRIBUTION_VALIDATION_MESSAGE,
   CreateProviderRequest,
@@ -27,9 +28,20 @@ const router = Router();
  */
 function redactAuthToken(provider) {
   if (!provider) return provider;
+  const state = readFirstInstallDetection(databaseManager.get());
+  const result = state?.state === 'complete' ? state.report?.[provider.id] : null;
+  let initialDetection = null;
+  if (result?.outcome === 'detected') initialDetection = { outcome: 'detected' };
+  if (result?.outcome === 'not_detected' && ['missing', 'not_executable'].includes(result.reason)) {
+    initialDetection = { outcome: result.outcome, reason: result.reason };
+  }
+  if (result?.outcome === 'indeterminate' && ['failed', 'timeout'].includes(result.reason)) {
+    initialDetection = { outcome: result.outcome, reason: result.reason };
+  }
   return {
     ...provider,
     authToken: provider.authToken ? '••••••••' : null,
+    initialDetection,
   };
 }
 

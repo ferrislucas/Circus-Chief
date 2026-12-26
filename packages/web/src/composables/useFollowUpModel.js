@@ -1,5 +1,5 @@
 import { nextTick, ref, watch } from 'vue';
-import { normalizeModelProviderPair, resolveDefaultModelId } from '../components/modelSelectorTiers.js';
+import { normalizeModelProviderPair, resolveDefaultModelPair } from '../components/modelSelectorTiers.js';
 
 /**
  * Picker binding and follow-up payload for one conversation tab.
@@ -42,10 +42,13 @@ export function useFollowUpModel({
 
   function projectDefaultPair(projectId) {
     const defaults = projectId ? defaultsStore.getDefaultsForProject(projectId) : null;
-    return {
-      model: defaults?.model || resolveDefaultModelId(providersStore.providers),
-      providerId: defaults?.providerId || null,
-    };
+    if (defaults?.model) {
+      return { model: defaults.model, providerId: defaults.providerId || null };
+    }
+    // The implicit fallback is an atomic pair from the shared policy — taking
+    // model and provider from the same resolution keeps them from drifting.
+    const implicit = resolveDefaultModelPair(providersStore.providers);
+    return { model: implicit?.modelId ?? null, providerId: implicit?.providerId ?? null };
   }
 
   function pickerBinding() {

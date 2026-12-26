@@ -65,6 +65,25 @@ describe('ModelSelector', () => {
     });
 
   describe('rendering', () => {
+    it('does not display a different model for an unavailable saved selection', () => {
+      const wrapper = mountComponent({ modelValue: 'removed-model', providerId: 'anthropic' });
+      expect(wrapper.attributes('data-model')).toBe('removed-model');
+    });
+
+    it('offers provider settings when no provider is enabled', () => {
+      providersStore.providers = [{ id: 'anthropic', enabled: false, models: [] }];
+      const wrapper = mountComponent({ modelValue: null });
+      expect(wrapper.text()).toContain('No providers are enabled');
+      expect(wrapper.find('a[href="/settings/providers"]').exists()).toBe(true);
+    });
+
+    it('explains that an enabled provider with an empty catalog needs models', () => {
+      providersStore.providers = [{ id: 'xai', kind: 'xai', enabled: true, models: [] }];
+      const wrapper = mountComponent({ modelValue: null });
+      expect(wrapper.text()).toContain('No selectable models');
+      expect(wrapper.find('a[href="/settings/providers"]').exists()).toBe(true);
+    });
+
     it('renders a select dropdown', () => {
       const wrapper = mountComponent();
       expect(wrapper.find('select').exists()).toBe(true);
@@ -828,7 +847,7 @@ describe('ModelSelector', () => {
       expect(wrapper.find('select').element.value).toBe(optionValue('anthropic-default', 'claude-sonnet-5'));
     });
 
-    it('leaves defaultModel empty when only Codex providers exist', async () => {
+    it('resolves the Codex model as the implicit default when only Codex providers exist (AC11)', async () => {
       const localProvidersStore = useProvidersStore();
       localProvidersStore.providers = [
         {
@@ -841,15 +860,19 @@ describe('ModelSelector', () => {
       ];
 
       const onUpdateModelValue = vi.fn();
+      const onUpdateProviderId = vi.fn();
       const wrapper = mount(ModelSelector, {
         props: { modelValue: null },
-        attrs: { 'onUpdate:modelValue': onUpdateModelValue },
+        attrs: { 'onUpdate:modelValue': onUpdateModelValue, 'onUpdate:providerId': onUpdateProviderId },
       });
       await flushAll(wrapper);
 
-      // No Anthropic providers → no silent default → parent is never told
-      // "I picked gpt-4o for you".
-      expect(onUpdateModelValue).not.toHaveBeenCalledWith('gpt-4o');
+      // FRD 8: the implicit default is a usable pair from any enabled
+      // provider kind — a Codex-only install selects the Codex model and
+      // carries its provider identity (never a hardcoded Claude literal).
+      expect(wrapper.find('select').element.value).toBe(optionValue('openai-prov', 'gpt-4o'));
+      expect(onUpdateModelValue).toHaveBeenCalledWith('gpt-4o');
+      expect(onUpdateProviderId).toHaveBeenCalledWith('openai-prov');
     });
 
     it('keeps Codex model IDs inside Codex optgroup and Claude IDs inside Claude Code optgroup', async () => {
@@ -1507,13 +1530,12 @@ describe('ModelSelector', () => {
       expect(onUpdateModelValue).not.toHaveBeenCalled();
     });
 
-    it('still falls back to the default model for display only', async () => {
+    it('shows the unavailable saved model in the dropdown', async () => {
       const wrapper = mountComponent({ modelValue: ORPHAN });
       await flushAll(wrapper);
       const select = wrapper.find('select');
-      // Default (sonnet) is shown purely so the dropdown isn't empty; the badge
-      // flags that the stored value is actually an orphan.
-      expect(select.element.value).toBe(optionValue('anthropic-default', 'claude-sonnet-5'));
+      expect(select.element.value).toBe(ORPHAN);
+      expect(select.find('option:checked').element.disabled).toBe(true);
     });
 
     it('lets the user pick a replacement, which clears the badge once the parent accepts it', async () => {
@@ -1606,7 +1628,7 @@ describe('ModelSelector', () => {
   });
 
   describe('Grok Build catalog', () => {
-    it('keeps an empty xAI provider visible with a disabled install hint', async () => {
+    it('directs an empty xAI catalog to model configuration', async () => {
       providersStore.providers.push({
         id: 'xai-default',
         name: 'xAI (Official)',
@@ -1619,9 +1641,9 @@ describe('ModelSelector', () => {
 
       const group = wrapper.find('optgroup[data-agent-type="grok-build"]');
       expect(group.attributes('label')).toContain('Grok Build');
-      const hint = group.findAll('option').find((option) => option.text().includes('Install Grok Build'));
+      const hint = group.findAll('option').find((option) => option.text().includes('Configure models'));
       expect(hint.element.disabled).toBe(true);
-      expect(hint.text()).toContain('run grok login');
+      expect(wrapper.text()).not.toContain('Install Grok Build');
     });
 
     it('offers a discovered Grok model and hides the install hint', async () => {
@@ -1651,6 +1673,78 @@ describe('ModelSelector', () => {
       const wrapper = mountComponent();
       await flushAll(wrapper);
       expect(wrapper.text()).not.toContain('Empty OpenAI');
+    });
+  });
+
+  describe('implicit default pair (one usable default everywhere — AC11..AC14)', () => {
+    const openaiOnly = [{
+      id: 'openai-default',
+      name: 'OpenAI (Official)',
+      kind: 'openai',
+      isBuiltIn: true,
+      enabled: true,
+      models: [{ id: 'openai-row', modelId: 'gpt-5.2', displayName: 'GPT 5.2', providerId: 'openai-default' }],
+    }];
+
+    it('selects the OpenAI model on an OpenAI-only catalog and emits the provider pair', async () => {
+      providersStore.providers = openaiOnly;
+      const onUpdateModelValue = vi.fn();
+      const onUpdateProviderId = vi.fn();
+      const wrapper = mountComponent({ modelValue: null }, {
+        'onUpdate:modelValue': onUpdateModelValue,
+        'onUpdate:providerId': onUpdateProviderId,
+      });
+      await flushAll(wrapper);
+
+      const select = wrapper.find('select');
+      expect(select.element.value).toBe(optionValue('openai-default', 'gpt-5.2'));
+      expect(wrapper.attributes('data-model')).toBe('gpt-5.2');
+      expect(wrapper.attributes('data-provider-id')).toBe('openai-default');
+      expect(onUpdateModelValue).toHaveBeenCalledWith('gpt-5.2');
+      // Provider identity rides along — the pair stays atomic (AC11).
+      expect(onUpdateProviderId).toHaveBeenCalledWith('openai-default');
+    });
+
+    it('resolves the OpenAI pair when the Anthropic provider is disabled', async () => {
+      providersStore.providers = [
+        { ...openaiOnly[0] },
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          kind: 'anthropic',
+          isBuiltIn: true,
+          enabled: false,
+          models: [{ id: 'a-row', modelId: sonnet.id, displayName: 'Sonnet', providerId: 'anthropic' }],
+        },
+      ];
+      const onUpdateProviderId = vi.fn();
+      const wrapper = mountComponent({ modelValue: null }, { 'onUpdate:providerId': onUpdateProviderId });
+      await flushAll(wrapper);
+
+      expect(wrapper.find('select').element.value).toBe(optionValue('openai-default', 'gpt-5.2'));
+      expect(wrapper.attributes('data-provider-id')).toBe('openai-default');
+      expect(onUpdateProviderId).toHaveBeenCalledWith('openai-default');
+    });
+
+    it('leaves the selection empty with setup guidance when nothing is usable (AC13)', async () => {
+      providersStore.providers = [{
+        id: 'anthropic',
+        name: 'Anthropic',
+        kind: 'anthropic',
+        isBuiltIn: true,
+        enabled: true,
+        models: [{ id: 'a-row', modelId: sonnet.id, displayName: 'Sonnet', providerId: 'anthropic', enabled: false }],
+      }];
+      const onUpdateModelValue = vi.fn();
+      const wrapper = mountComponent({ modelValue: null }, { 'onUpdate:modelValue': onUpdateModelValue });
+      await flushAll(wrapper);
+
+      expect(wrapper.find('select').element.value).toBe('');
+      // Nothing was invented: no model attribute value at all.
+      expect(wrapper.attributes('data-model')).toBeUndefined();
+      // No invented selection — and the actionable guidance renders.
+      expect(onUpdateModelValue).not.toHaveBeenCalled();
+      expect(wrapper.find('.model-setup-help').exists()).toBe(true);
     });
   });
 });

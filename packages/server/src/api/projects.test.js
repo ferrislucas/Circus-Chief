@@ -7,6 +7,7 @@ import { tmpdir } from 'os';
 import { execSync } from 'child_process';
 import crypto from 'crypto';
 import { projects, sessions, sessionTemplates, commandButtons, commandRuns, modelProviders, projectDefaults, modelTiers, kanbanBoards, kanbanLanes, kanbanCards } from '../database.js';
+import { resolveUsableSystemDefault } from '../services/defaultModelPolicy.js';
 import { createLaneRunForEntry, attachRootSession, getRun } from '../services/workflowSessionService.js';
 
 // Mock websocket and sessionManager before importing the router
@@ -1812,8 +1813,10 @@ describe('Projects API', () => {
       });
     });
 
-    it('session model is null when no project default and no param', async () => {
-      // Don't set any project defaults - system default for model is null
+    it('resolves the shared implicit default when no project default and no param', async () => {
+      // Don't set any project defaults - the system default for model is
+      // null, so the usable-default policy (FRD 8) resolves one pair from
+      // the enabled catalog and the session row carries it.
       const res = await request(app).post(`/api/projects/${projectId}/sessions`).send({
         prompt: 'Test prompt',
         gitMode: 'worktree',
@@ -1823,8 +1826,9 @@ describe('Projects API', () => {
       expect(res.status).toBe(201);
 
       const session = sessions.getById(res.body.id);
-      // System default for model is null - SDK decides
-      expect(session.model).toBeNull();
+      const implicit = resolveUsableSystemDefault();
+      expect(session.model).toBe(implicit?.modelId ?? null);
+      expect(session.providerId).toBe(implicit?.providerId ?? null);
     });
 
     it('rejects invalid final model resolved from persisted project defaults', async () => {
