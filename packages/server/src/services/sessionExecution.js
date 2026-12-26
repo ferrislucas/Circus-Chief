@@ -1,4 +1,5 @@
 import { sessions } from '../database.js';
+import { executeProviderWithCodexRecovery, preserveLegacyCodexHandle } from './codexResumeRecovery.js';
 import { buildAgentEnv, createAgentForSession } from './sessionAgentConfig.js';
 import { resolveProviderFromModel, resolveProviderMetadataFromModel, resolveDurableProviderId, resolveTierMemberProvider, buildSessionEnv } from './sessionProvider.js';
 import { buildLastExecutedUpdate, reconcileAgentTypeForRun, sessionHasNoObservableAgentActivity } from './sessionAgentGuard.js';
@@ -359,8 +360,9 @@ export async function _executeSession({
   // execution, not merely this reusable session row.
   const providerQueryParams = withWorkflowTurnToken(queryParams, workflowTurn);
   try {
-    const { observableActivityBeforeTerminalError } = await executeProviderStream({
-      sessionId, agent, providerQueryParams, agentCallMeta, controller, tierContext,
+    const { observableActivityBeforeTerminalError } = await executeProviderWithCodexRecovery({
+      sessionId, agentCallMeta, query: providerQueryParams, controller,
+      execute: params => executeProviderStream({ sessionId, agent, providerQueryParams: params, agentCallMeta, controller, tierContext }),
     });
     if (settleAbortedTurn({ sessionId, controller, workflowTurn, notifyUserStopSettled })) return;
     // Handle post-turn completion (work log association, status transition, summary, etc.)
@@ -450,7 +452,7 @@ async function executeProviderStream({ sessionId, agent, providerQueryParams, ag
     if (event.type === 'result' && event.subtype === 'error') {
       observableActivityBeforeTerminalError = !sessionHasNoObservableAgentActivity(sessionId);
     }
-    await handleStreamEvent(sessionId, event, {
+    await handleStreamEvent(sessionId, preserveLegacyCodexHandle(sessionId, agentCallMeta?.agentType, event), {
       controller,
       // Thread the turn's session env so tool-input/tool-output scrubbing
       // can redact provider-supplied secret values.

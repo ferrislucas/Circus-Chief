@@ -1,4 +1,4 @@
-import { CLAUDE_MODELS, OPENAI_MODELS, GEMINI_MODELS, MUSE_MODELS } from '@circuschief/shared';
+import { CLAUDE_MODELS, OPENAI_MODELS, MUSE_MODELS } from '@circuschief/shared';
 
 export const BUILT_IN_ANTHROPIC_PROVIDER = {
   id: 'anthropic-default',
@@ -14,12 +14,6 @@ export const BUILT_IN_OPENAI_PROVIDER = {
 
 export const BUILT_IN_OPENAI_COMMIT_ATTRIBUTION = 'Co-authored-by: Codex <noreply@openai.com>';
 
-export const BUILT_IN_GOOGLE_PROVIDER = {
-  id: 'google-default',
-  name: 'Google (Official)',
-  kind: 'google',
-};
-
 export const BUILT_IN_META_PROVIDER = {
   id: 'meta-default',
   name: 'Meta (Official)',
@@ -34,15 +28,6 @@ export const BUILT_IN_ANTHROPIC_MODELS = CLAUDE_MODELS.map((model) => ({
 export const BUILT_IN_OPENAI_MODELS = OPENAI_MODELS.map((model) => ({
   id: model.seedId,
   providerId: BUILT_IN_OPENAI_PROVIDER.id,
-  modelId: model.id,
-  displayName: model.name,
-  description: model.description,
-  tier: 'custom',
-}));
-
-export const BUILT_IN_GOOGLE_MODELS = GEMINI_MODELS.map((model) => ({
-  id: model.seedId,
-  providerId: BUILT_IN_GOOGLE_PROVIDER.id,
   modelId: model.id,
   displayName: model.name,
   description: model.description,
@@ -89,12 +74,11 @@ function seedBuiltInProviders(db) {
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   );
 
-  // Note: Google, Meta, and xAI providers are NOT seeded here because
+  // Note: Meta and xAI providers are NOT seeded here because
   // seedBaselineData runs before migrations. On existing databases the
   // providers table still has an older CHECK(kind IN (...)) without the newer
-  // kinds, so an INSERT with kind='google'/'meta'/'xai' would be silently ignored by
-  // INSERT OR IGNORE. The 'providers-seed-built-in-google',
-  // 'providers-seed-built-in-meta', and 'providers-seed-built-in-xai' migrations
+  // kinds, so an INSERT with kind='meta'/'xai' would be silently ignored by
+  // INSERT OR IGNORE. The 'providers-seed-built-in-meta', and 'providers-seed-built-in-xai' migrations
   // handle seeding for both fresh and existing databases after their
   // widen-kind-check migrations run. xAI is seeded with zero models; ids come
   // from the local grok CLI.

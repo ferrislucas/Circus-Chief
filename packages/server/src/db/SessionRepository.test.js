@@ -67,13 +67,13 @@ describe('SessionRepository', () => {
     it('returns each non-null provider ID once for nonarchived starting and running sessions only', () => {
       const providerRepo = new ProviderRepository();
       const openai = providerRepo.create({ name: 'OpenAI', kind: 'openai' });
-      const google = providerRepo.create({ name: 'Google', kind: 'google' });
+      const google = providerRepo.create({ name: 'Meta', kind: 'meta' });
       const anthropic = providerRepo.create({ name: 'Anthropic', kind: 'anthropic' });
       const starting = repo.create(projectId, 'Starting OpenAI', 'Prompt', { providerId: openai.id });
       const running = repo.create(projectId, 'Running OpenAI', 'Prompt', { providerId: openai.id });
       repo.update(running.id, { status: 'running' });
-      const runningGoogle = repo.create(projectId, 'Running Google', 'Prompt', { providerId: google.id });
-      repo.update(runningGoogle.id, { status: 'running' });
+      const runningMeta = repo.create(projectId, 'Running Meta', 'Prompt', { providerId: google.id });
+      repo.update(runningMeta.id, { status: 'running' });
 
       const waiting = repo.create(projectId, 'Waiting Anthropic', 'Prompt', { status: 'waiting', providerId: anthropic.id });
       const stopped = repo.create(projectId, 'Stopped Anthropic', 'Prompt', { providerId: anthropic.id });
@@ -94,7 +94,7 @@ describe('SessionRepository', () => {
     it('returns MAX(updated_at) per provider across every status including archived rows', () => {
       const providerRepo = new ProviderRepository();
       const openai = providerRepo.create({ name: 'OpenAI', kind: 'openai' });
-      const google = providerRepo.create({ name: 'Google', kind: 'google' });
+      const google = providerRepo.create({ name: 'Meta', kind: 'meta' });
       const unused = providerRepo.create({ name: 'Unused', kind: 'anthropic' });
 
       const running = repo.create(projectId, 'Running OpenAI', 'Prompt', { providerId: openai.id });
@@ -102,10 +102,10 @@ describe('SessionRepository', () => {
       repo.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(1000, running.id);
       const waiting = repo.create(projectId, 'Waiting OpenAI', 'Prompt', { status: 'waiting', providerId: openai.id });
       repo.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(2000, waiting.id);
-      const stopped = repo.create(projectId, 'Stopped Google', 'Prompt', { providerId: google.id });
+      const stopped = repo.create(projectId, 'Stopped Meta', 'Prompt', { providerId: google.id });
       repo.update(stopped.id, { status: 'stopped' });
       repo.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(3000, stopped.id);
-      const archived = repo.create(projectId, 'Archived Google', 'Prompt', { providerId: google.id });
+      const archived = repo.create(projectId, 'Archived Meta', 'Prompt', { providerId: google.id });
       repo.update(archived.id, { status: 'stopped', archived: true });
       repo.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(4000, archived.id);
       const errored = repo.create(projectId, 'Errored OpenAI', 'Prompt', { providerId: openai.id });
@@ -497,17 +497,7 @@ describe('SessionRepository', () => {
           expect(session.agentType).toBe('codex');
         });
 
-        it('derives gemini for a session bound to a Gemini-first tier', () => {
-          const googleProvider = providerRepo.create({ name: 'Tier AgentType Gemini Provider', kind: 'google' });
-          providerRepo.addModel(googleProvider.id, { modelId: 'tier-agenttype-gemini-model', displayName: 'Gemini Model' });
-          const tier = tierRepo.create({
-            name: 'SessionRepository Gemini Tier',
-            members: [{ providerId: googleProvider.id, modelId: 'tier-agenttype-gemini-model', position: 0 }],
-          });
 
-          const session = repo.create(projectId, 'Test', 'Prompt', { model: buildTierRef(tier.id) });
-          expect(session.agentType).toBe('gemini');
-        });
 
         it('defaults to claude-code (never throws) for a tier with no enabled members', () => {
           const tier = tierRepo.create({ name: 'SessionRepository Empty Tier', members: [] });

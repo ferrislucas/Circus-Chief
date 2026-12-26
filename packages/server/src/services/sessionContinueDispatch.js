@@ -1,3 +1,4 @@
+import { canResumeConversation } from './codexResumeEligibility.js';
 import { conversations } from '../database.js';
 import { isTierRef } from '@circuschief/shared';
 import { resolveDispatchProvider, resolveDurableProviderId, buildSessionEnv } from './sessionProvider.js';
@@ -178,7 +179,7 @@ async function buildContinueParams({
   workingDirectory, controller, agentType, agent, commitAttributionOverride,
   failoverBoundary = null,
 }) {
-  const canResume = activeConversation.claudeSessionId && !modelChanged && agent.supportsResume();
+  const canResume = canResumeConversation(agentType, agent, activeConversation.claudeSessionId, modelChanged);
   const promptWithContext = await buildPromptForContinue({
     modelChanged, agent, conversationId: activeConversation.id, prompt: promptWithAttachments,
     resumeChainGone: !canResume && agent.supportsResume(), failoverBoundary,

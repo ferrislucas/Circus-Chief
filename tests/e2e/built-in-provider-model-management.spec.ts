@@ -29,7 +29,6 @@ import {
 const BUILT_IN_PROVIDERS = [
   { id: 'anthropic-default', name: 'Anthropic (Official)' },
   { id: 'openai-default', name: 'OpenAI (Official)' },
-  { id: 'google-default', name: 'Google (Official)' },
 ];
 
 async function openBuiltInProviderSettings(page: Page, providerName: string) {

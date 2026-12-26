@@ -128,40 +128,18 @@ describe('e2eSpawnCapture', () => {
     });
   });
 
-  it('captures Gemini spawn attempts with summarized options', () => {
+  it('captures the final sandbox override on Codex resume spawns', () => {
     const captureFile = join(tempDir, 'capture.jsonl');
     process.env.E2E_AGENT_SPAWN_CAPTURE_FILE = captureFile;
-
-    captureSpawnAttempt('gemini', {
-      command: 'gemini',
-      args: [
-        '-p',
-        'Hi',
-        '--output-format',
-        'stream-json',
-        '--skip-trust',
-        '--approval-mode=auto_edit',
-        '-m',
-        'gemini-2.5-flash',
-      ],
-      cwd: tempDir,
-      env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },
+    captureSpawnAttempt('codex', {
+      command: 'codex',
+      args: ['exec', 'resume', '-c', 'sandbox_mode=workspace-write', '-c', 'sandbox_mode=read-only'],
     });
-
     const record = JSON.parse(readFileSync(captureFile, 'utf8').trim());
-    expect(record).toMatchObject({
-      agentType: 'gemini',
-      command: 'gemini',
-      cwd: tempDir,
-      env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },
-      options: {
-        model: 'gemini-2.5-flash',
-        outputFormat: 'stream-json',
-        approvalMode: 'auto_edit',
-        prompt: 'Hi',
-      },
-    });
+    expect(record.options.sandbox).toBe('read-only');
   });
+
+
 
   it('returns a process-like stub that can be killed', async () => {
     const processStub = createCapturedSpawnProcess('codex');
@@ -325,20 +303,7 @@ describe('e2eSpawnCapture', () => {
       expect(result.exit).toEqual([null, null]);
     });
 
-    it('emits a non-eligible auth error unmodified — Gemini', async () => {
-      const scriptFile = join(tempDir, 'script.json');
-      writeScript(scriptFile, { queues: { 'provider-g::gemini-2.5-flash': ['auth_error'] } });
 
-      const processStub = createCapturedSpawnProcess('gemini', {
-        args: ['-m', 'gemini-2.5-flash'],
-        env: { CIRCUSCHIEF_E2E_PROVIDER_ID: 'provider-g' },
-      });
-      const events = collectFailureEvents(processStub);
-
-      const result = await events;
-      expect(result.error.message).toContain('401');
-      expect(result.error.message.toLowerCase()).not.toMatch(/quota|rate limit|503|529|unavailable|overloaded/);
-    });
 
     it('honors a custom scripted message and delay', async () => {
       const scriptFile = join(tempDir, 'script.json');

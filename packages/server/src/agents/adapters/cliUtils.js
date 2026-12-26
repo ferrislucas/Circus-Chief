@@ -1,6 +1,6 @@
 /**
  * Compose a CLI prompt by prepending the system prompt (if provided) to the
- * user prompt. Used by both Codex and Gemini CLI runners.
+ * user prompt. Used by CLI adapters.
  *
  * @param {string|null} systemPrompt
  * @param {string|null} prompt

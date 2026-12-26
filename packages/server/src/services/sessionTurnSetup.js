@@ -10,6 +10,7 @@
  * after the provider generator has settled.
  */
 
+import { canResumeConversation } from './codexResumeEligibility.js';
 import { sessions, messages, attachments, conversations } from '../database.js';
 import { resolveAgentTypeFromModel, resolveProviderFromModel, resolveProviderMetadataFromModel, buildSessionEnv } from './sessionProvider.js';
 import { checkCrossKindSwitch, reconcileAgentTypeForRun, deriveAgentTypeUpdate, isCrossKindSwitchAllowed, pendingModelClearanceForKindSwitch } from './sessionAgentGuard.js';
@@ -173,7 +174,7 @@ function buildContinueModelAndEnv(session, sessionId, model, { interactive = fal
  * kind, both kinds are in scope (claude-code ↔ codex ↔ muse ↔ grok-build),
  * and the turn is interactive. A turn with no override is never a switch —
  * even when the stored model id has gone stale and falls back to
- * 'claude-code' resolution. Anything else (same kind, gemini,
+ * 'claude-code' resolution. Anything else (same kind,
  * non-interactive) is not a switch.
  * @returns {{ kindChanged: boolean, newAgentType: string }}
  */
@@ -196,7 +197,7 @@ async function buildContinueParams({
   modelChanged, activeConversation, promptWithAttachments,
   workingDirectory, controller, agentType, agent, commitAttributionOverride,
 }) {
-  const canResume = activeConversation.claudeSessionId && !modelChanged && agent.supportsResume();
+  const canResume = canResumeConversation(agentType, agent, activeConversation.claudeSessionId, modelChanged);
 
   // The native chain is gone but the turn detects no switch (picker-PATCH
   // cleared it ahead of time) and the adapter won't self-supply history:

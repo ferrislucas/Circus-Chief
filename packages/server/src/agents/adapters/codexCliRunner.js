@@ -6,11 +6,13 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 30000;
 const KILL_ESCALATION_MS = 2000;
 
 export async function *executeCodexCli(child, queryParams, options, markCliUnavailable) {
-  const state = new CliState(options.model, markCliUnavailable);
+  const state = new CliState(options.model, markCliUnavailable, options);
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
-  writePromptToStdin(child, composeCliPrompt(options.systemPrompt, queryParams.prompt));
+  writePromptToStdin(child, options.resume
+    ? composeCliPrompt(options.resumeInstructions, queryParams.prompt)
+    : composeCliPrompt(options.systemPrompt, queryParams.prompt));
   attachStdoutReader(child, state);
   attachStderrReader(child, state);
   attachProcessLifecycleHandlers(child, state);
@@ -40,7 +42,9 @@ function resolveStartupTimeoutMs(options) {
 }
 
 class CliState {
-  constructor(model, markCliUnavailable) {
+  constructor(model, markCliUnavailable, options) {
+    this.options = options;
+    this.receivedCliEvent = false;
     this.pending = [];
     this.error = null;
     this.ended = false;
@@ -113,11 +117,12 @@ function writePromptToStdin(child, prompt) {
 
 function attachStdoutReader(child, state) {
   const rl = readline.createInterface({ input: child.stdout });
-  state.assign({ rl });
+  state.assign({ rl, child });
   rl.on('line', (line) => handleCliStdoutLine(line, state));
 }
 
 function handleCliStdoutLine(line, state) {
+  if (state.error) return;
   const trimmed = line.trim();
   if (!trimmed) return;
   let parsed;
@@ -127,6 +132,14 @@ function handleCliStdoutLine(line, state) {
     return;
   }
   try {
+    if (!parsed || typeof parsed.type !== 'string') return;
+    state.assign({ receivedCliEvent: true });
+    if (state.options.resume && parsed.type === 'thread.started' && String(parsed.thread_id).toLowerCase() !== state.options.resume.toLowerCase()) {
+      const error = new Error(`Codex resumed unexpected thread ${parsed.thread_id}; requested ${state.options.resume}`);
+      error.code = 'CODEX_RESUME_MISMATCH';
+      try { state.child.kill('SIGKILL'); } catch { /* process may have already exited */ }
+      throw error;
+    }
     const mapped = state.mapper.map(parsed);
     if (mapped.length > 0) state.pushEvents(mapped);
   } catch (error) {
@@ -152,7 +165,19 @@ function attachProcessLifecycleHandlers(child, state) {
     state.failWith(error);
   });
 
-  child.on('exit', (code) => handleChildExit(code, state));
+  child.on('exit', (code) => {
+    // Exit can precede the last stdout/stderr bytes. Classify only after both
+    // streams have drained so a late event cannot be mistaken for a miss.
+    if (!state.options.resume || state.error || state.options.abortController?.signal?.aborted) {
+      return handleChildExit(code, state);
+    }
+    const streams = [child.stdout, child.stderr].filter(stream => stream && !stream.readableEnded && !stream.destroyed);
+    if (streams.length === 0) return handleChildExit(code, state);
+    Promise.all(streams.map(stream => new Promise(resolve => {
+      stream.once('end', resolve);
+      stream.once('close', resolve);
+    }))).then(() => handleChildExit(code, state));
+  });
 }
 
 function makeCliNotFoundError() {
@@ -164,19 +189,26 @@ function makeCliNotFoundError() {
 function handleChildExit(code, state) {
   state.markEnded();
   if (code !== 0 && !state.error) {
-    state.failWith(makeCliExitError(code, state.stderrBuffer));
+    state.failWith(makeCliExitError(code, state.stderrBuffer, state));
   } else if (!state.error) {
     finalizeMappedEvents(state);
   }
   state.tickWaiter();
 }
 
-function makeCliExitError(code, stderrBuffer) {
+function makeCliExitError(code, stderrBuffer, state) {
   const stderrTrimmed = stderrBuffer.trim();
   const error = stderrTrimmed.length > 0
     ? new Error(stderrTrimmed)
     : new Error(`Codex CLI exited with code ${code}`);
   error.code = 'CODEX_CLI_EXIT';
+  if (state.options.resume && !state.receivedCliEvent && !state.options.abortController?.signal?.aborted) {
+    if (/no rollout found for thread id|thread\/resume failed|thread not found/i.test(stderrTrimmed)) {
+      error.code = 'CODEX_RESUME_NOT_FOUND';
+    } else {
+      error.message = `Codex resume ${state.options.resume}: ${error.message}`;
+    }
+  }
   error.exitCode = code;
   return error;
 }

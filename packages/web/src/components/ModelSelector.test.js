@@ -98,10 +98,18 @@ describe('ModelSelector', () => {
       expect(options[5].element.value).toBe(optionValue('anthropic', opus.id));
     });
 
+    it('offers supported custom models even when the identifier contains gemini', () => {
+      providersStore.providers.push({ id: 'custom', name: 'Custom', kind: 'openai', models: [
+        { id: 'custom-model', modelId: 'gemini-custom', displayName: 'Custom Model' },
+      ] });
+      const wrapper = mountComponent();
+      expect(wrapper.findAll('option').some((option) => option.element.value === optionValue('custom', 'gemini-custom'))).toBe(true);
+    });
+
     it('filters concrete models and mixed tiers by allowed provider kinds', async () => {
       providersStore.providers.push({
-        id: 'google', name: 'Google', kind: 'google', models: [
-          { id: 'gemini', modelId: 'gemini-pro', displayName: 'Gemini Pro' },
+        id: 'meta', name: 'Meta', kind: 'meta', models: [
+          { id: 'muse', modelId: 'muse-pro', displayName: 'Muse Pro' },
         ],
       });
       const tiersStore = useTiersStore();
@@ -109,7 +117,7 @@ describe('ModelSelector', () => {
         { id: 'supported', name: 'Supported', members: [{ providerId: 'anthropic', modelId: sonnet.id, available: true }] },
         { id: 'mixed', name: 'Mixed', members: [
           { providerId: 'anthropic', modelId: sonnet.id, available: true },
-          { providerId: 'google', modelId: 'gemini-pro', available: true },
+          { providerId: 'meta', modelId: 'muse-pro', available: true },
         ] },
       ];
 
@@ -119,7 +127,7 @@ describe('ModelSelector', () => {
       expect(text).toContain('Supported');
       // Mixed-kind tiers stay visible when any member fits the picker.
       expect(text).toContain('Mixed');
-      expect(text).not.toContain('Gemini Pro');
+      expect(text).not.toContain('Muse Pro');
     });
 
     it('normalizes a stale provider hint to null when the bound value is a tier ref', async () => {

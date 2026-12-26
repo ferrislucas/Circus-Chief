@@ -313,14 +313,14 @@ describe('Cross-kind agent/model drift on model change', () => {
   });
 });
 
-describe('Gemini kind coverage — cross-kind PATCH re-derivation', () => {
+describe('Muse kind coverage — cross-kind PATCH re-derivation', () => {
   let app;
   let project;
   let anthropicProvider;
-  let googleProvider;
+  let secondaryProvider;
 
-  const CLAUDE_MODEL = 'claude-gemini-test';
-  const GEMINI_MODEL = 'gemini-gemini-test';
+  const CLAUDE_MODEL = 'claude-secondary-test';
+  const SECONDARY_MODEL = 'secondary-secondary-test';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -329,41 +329,41 @@ describe('Gemini kind coverage — cross-kind PATCH re-derivation', () => {
     app.use(express.json());
     app.use('/api/sessions', sessionsRouter);
 
-    project = projects.create('Gemini Drift Project', '/tmp/gemini-drift');
+    project = projects.create('Muse Drift Project', '/tmp/secondary-drift');
 
     anthropicProvider = modelProviders.create({
-      name: 'Anthropic Gemini Test',
-      baseUrl: 'https://api.anthropic.gemini',
+      name: 'Anthropic Muse Test',
+      baseUrl: 'https://api.anthropic.secondary',
       authToken: 'key-a',
       kind: 'anthropic',
     });
     modelProviders.addModel(anthropicProvider.id, {
       modelId: CLAUDE_MODEL,
-      displayName: 'Claude Gemini Test',
+      displayName: 'Claude Muse Test',
       tier: 'sonnet',
     });
 
-    googleProvider = modelProviders.create({
-      name: 'Google Gemini Test',
-      baseUrl: 'https://generativelanguage.googleapis.com',
+    secondaryProvider = modelProviders.create({
+      name: 'Meta Muse Test',
+      baseUrl: 'https://provider.secondaryapis.com',
       authToken: 'key-g',
-      kind: 'google',
+      kind: 'meta',
     });
-    modelProviders.addModel(googleProvider.id, {
-      modelId: GEMINI_MODEL,
-      displayName: 'Gemini Test Model',
+    modelProviders.addModel(secondaryProvider.id, {
+      modelId: SECONDARY_MODEL,
+      displayName: 'Muse Test Model',
       tier: 'custom',
     });
   });
 
   afterEach(() => {
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
+    try { modelProviders.delete(secondaryProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
   });
 
-  it('re-derives agentType to "gemini" when a waiting Claude session switches to a Gemini model', async () => {
-    const session = sessions.create(project.id, 'Claude to Gemini', 'Initial prompt', {
+  it('re-derives agentType to "muse" when a waiting Claude session switches to a Muse model', async () => {
+    const session = sessions.create(project.id, 'Claude to Muse', 'Initial prompt', {
       model: CLAUDE_MODEL,
       providerId: anthropicProvider.id,
       status: 'waiting',
@@ -372,21 +372,21 @@ describe('Gemini kind coverage — cross-kind PATCH re-derivation', () => {
 
     await request(app)
       .patch(`/api/sessions/${session.id}`)
-      .send({ model: GEMINI_MODEL, providerId: googleProvider.id, pendingModel: GEMINI_MODEL })
+      .send({ model: SECONDARY_MODEL, providerId: secondaryProvider.id, pendingModel: SECONDARY_MODEL })
       .expect(200);
 
     const updated = sessions.getById(session.id);
-    expect(updated.model).toBe(GEMINI_MODEL);
-    expect(updated.agentType).toBe('gemini');
+    expect(updated.model).toBe(SECONDARY_MODEL);
+    expect(updated.agentType).toBe('muse');
   });
 
-  it('re-derives agentType to "claude-code" when a waiting Gemini session switches to a Claude model', async () => {
-    const session = sessions.create(project.id, 'Gemini to Claude', 'Initial prompt', {
-      model: GEMINI_MODEL,
-      providerId: googleProvider.id,
+  it('re-derives agentType to "claude-code" when a waiting Muse session switches to a Claude model', async () => {
+    const session = sessions.create(project.id, 'Muse to Claude', 'Initial prompt', {
+      model: SECONDARY_MODEL,
+      providerId: secondaryProvider.id,
       status: 'waiting',
     });
-    expect(sessions.getById(session.id).agentType).toBe('gemini');
+    expect(sessions.getById(session.id).agentType).toBe('muse');
 
     await request(app)
       .patch(`/api/sessions/${session.id}`)
@@ -771,7 +771,7 @@ describe('PATCH binding snapshot reconciliation (finding 1)', () => {
 /**
  * RED (plan Phase 1, FR1/FR2/FR9): in-place cross-provider switch on
  * STARTED sessions (has ≥1 assistant message) for in-scope kinds
- * (claude-code ↔ codex ↔ muse ↔ grok-build). Gemini stays blocked everywhere,
+ * (claude-code ↔ codex ↔ muse ↔ grok-build). Muse stays blocked everywhere,
  * and the
  * non-interactive schedule path stays strict.
  */
@@ -781,12 +781,12 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
   let openaiProvider;
   let anthropicProvider;
   let metaProvider;
-  let googleProvider;
+  let secondaryProvider;
 
   const GPT_MODEL = 'gpt-xkind-test';
   const CLAUDE_MODEL = 'claude-xkind-test';
   const MUSE_MODEL = 'muse-xkind-test';
-  const GEMINI_MODEL = 'gemini-xkind-test';
+  const SECONDARY_MODEL = 'secondary-xkind-test';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -812,17 +812,17 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
     });
     modelProviders.addModel(metaProvider.id, { modelId: MUSE_MODEL, displayName: 'Muse XKind', tier: 'custom' });
 
-    googleProvider = modelProviders.create({
-      name: 'Google XKind', baseUrl: 'https://generativelanguage.xkind', authToken: 'key-g', kind: 'google',
+    secondaryProvider = modelProviders.create({
+      name: 'Meta XKind', baseUrl: 'https://provider.xkind', authToken: 'key-g', kind: 'meta',
     });
-    modelProviders.addModel(googleProvider.id, { modelId: GEMINI_MODEL, displayName: 'Gemini XKind', tier: 'custom' });
+    modelProviders.addModel(secondaryProvider.id, { modelId: SECONDARY_MODEL, displayName: 'Muse XKind', tier: 'custom' });
   });
 
   afterEach(() => {
     try { modelProviders.delete(openaiProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(anthropicProvider.id); } catch { /* noop */ }
     try { modelProviders.delete(metaProvider.id); } catch { /* noop */ }
-    try { modelProviders.delete(googleProvider.id); } catch { /* noop */ }
+    try { modelProviders.delete(secondaryProvider.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
   });
 
@@ -883,12 +883,12 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
     expect(updated.agentType).toBe('codex');
   });
 
-  it('PATCH pendingModel-only involving gemini on a started session still 400s and mutates nothing (#2)', async () => {
-    const session = createStartedSession({ name: 'Claude Started Gemini Pending', model: CLAUDE_MODEL, providerId: anthropicProvider.id });
+  it('PATCH pendingModel-only involving secondary on a started session still 400s and mutates nothing (#2)', async () => {
+    const session = createStartedSession({ name: 'Claude Started Muse Pending', model: CLAUDE_MODEL, providerId: anthropicProvider.id });
 
     const res = await request(app)
       .patch(`/api/sessions/${session.id}`)
-      .send({ pendingModel: GEMINI_MODEL });
+      .send({ pendingModel: SECONDARY_MODEL });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('CROSS_KIND_MODEL_SWITCH');
 
@@ -991,25 +991,25 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
     expect(updated.agentType).toBe('muse');
   });
 
-  it('PATCH model involving gemini on a started session re-derives agentType', async () => {
-    const session = createStartedSession({ name: 'Claude Started Gemini', model: CLAUDE_MODEL, providerId: anthropicProvider.id });
+  it('PATCH model involving secondary on a started session re-derives agentType', async () => {
+    const session = createStartedSession({ name: 'Claude Started Muse', model: CLAUDE_MODEL, providerId: anthropicProvider.id });
 
     await request(app)
       .patch(`/api/sessions/${session.id}`)
-      .send({ model: GEMINI_MODEL, providerId: googleProvider.id })
+      .send({ model: SECONDARY_MODEL, providerId: secondaryProvider.id })
       .expect(200);
 
     const updated = sessions.getById(session.id);
-    expect(updated.model).toBe(GEMINI_MODEL);
-    expect(updated.agentType).toBe('gemini');
-    expect(updated.providerId).toBe(googleProvider.id);
+    expect(updated.model).toBe(SECONDARY_MODEL);
+    expect(updated.agentType).toBe('muse');
+    expect(updated.providerId).toBe(secondaryProvider.id);
   });
 
-  it('PATCH model gemini→claude on a started session re-derives agentType and clears resume', async () => {
-    const session = createStartedSession({ name: 'Gemini Started', model: GEMINI_MODEL, providerId: googleProvider.id });
-    expect(session.agentType).toBe('gemini');
+  it('PATCH model secondary→claude on a started session re-derives agentType and clears resume', async () => {
+    const session = createStartedSession({ name: 'Muse Started', model: SECONDARY_MODEL, providerId: secondaryProvider.id });
+    expect(session.agentType).toBe('muse');
     const conversation = conversations.create(session.id, 'Main');
-    conversations.update(conversation.id, { claudeSessionId: 'gemini-native' });
+    conversations.update(conversation.id, { claudeSessionId: 'secondary-native' });
 
     await request(app)
       .patch(`/api/sessions/${session.id}`)
@@ -1040,19 +1040,19 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
     );
   });
 
-  it('POST /message with gemini cross-kind model is accepted and dispatched', async () => {
+  it('POST /message with secondary cross-kind model is accepted and dispatched', async () => {
     const session = createStartedSession({ name: 'Claude Msg Started', model: CLAUDE_MODEL, providerId: anthropicProvider.id });
 
     const res = await request(app)
       .post(`/api/sessions/${session.id}/message`)
-      .send({ content: 'follow-up', model: GEMINI_MODEL });
+      .send({ content: 'follow-up', model: SECONDARY_MODEL });
 
     expect(res.status).toBe(200);
     expect(continueSession).toHaveBeenCalledWith(
       session.id,
       'follow-up',
       expect.anything(),
-      expect.objectContaining({ model: GEMINI_MODEL, interactive: true }),
+      expect.objectContaining({ model: SECONDARY_MODEL, interactive: true }),
     );
   });
 
@@ -1111,13 +1111,13 @@ describe('Started-session in-scope cross-kind switch (FR1/FR2/FR9)', () => {
     );
   });
 
-  it('stale stored model on a gemini session + NO override: POST /message must NOT 400 (#1 route guard)', async () => {
-    const session = createStartedSession({ name: 'Gemini Stale Msg', model: GEMINI_MODEL, providerId: googleProvider.id });
-    expect(session.agentType).toBe('gemini');
+  it('stale stored model on a secondary session + NO override: POST /message must NOT 400 (#1 route guard)', async () => {
+    const session = createStartedSession({ name: 'Muse Stale Msg', model: SECONDARY_MODEL, providerId: secondaryProvider.id });
+    expect(session.agentType).toBe('muse');
     sessions.update(session.id, { model: 'stale-renamed-model-xyz' });
 
     // Pre-fix this 400s: the stale id falls back to 'claude-code' and the
-    // guard reads gemini→claude-code as an out-of-scope switch, bricking a
+    // guard reads secondary→claude-code as an out-of-scope switch, bricking a
     // session the user never asked to switch. No override means no switch.
     const res = await request(app)
       .post(`/api/sessions/${session.id}/message`)

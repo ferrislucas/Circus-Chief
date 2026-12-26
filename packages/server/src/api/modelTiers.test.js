@@ -683,7 +683,7 @@ describe('Model Tiers API', () => {
         }
       });
 
-      it('allows introducing a Google member when this tier is the configured summary tier', async () => {
+      it('allows introducing a Meta member when this tier is the configured summary tier', async () => {
         const created = await request(app)
           .post('/api/tiers')
           .send({
@@ -694,8 +694,8 @@ describe('Model Tiers API', () => {
 
         settings.setSummarySettings({ summaryModel: buildTierRef(created.body.id), summaryProviderId: null });
 
-        const googleProvider = modelProviders.create({ name: 'Summary Guard Google Provider', kind: 'google' });
-        modelProviders.addModel(googleProvider.id, { modelId: 'gemini-guard-model', displayName: 'Gemini' });
+        const secondaryProvider = modelProviders.create({ name: 'Summary Guard Meta Provider', kind: 'meta' });
+        modelProviders.addModel(secondaryProvider.id, { modelId: 'secondary-guard-model', displayName: 'Muse' });
 
         try {
           await request(app)
@@ -703,7 +703,7 @@ describe('Model Tiers API', () => {
             .send({
               members: [
                 { providerId: providerA.id, modelId: 'model-a', position: 0 },
-                { providerId: googleProvider.id, modelId: 'gemini-guard-model', position: 1 },
+                { providerId: secondaryProvider.id, modelId: 'secondary-guard-model', position: 1 },
               ],
             })
             .expect(200);
@@ -786,15 +786,15 @@ describe('Model Tiers API', () => {
           })
           .expect(201);
 
-        const googleProvider = modelProviders.create({ name: 'Non-Summary Google Provider', kind: 'google' });
-        modelProviders.addModel(googleProvider.id, { modelId: 'gemini-non-summary-model', displayName: 'Gemini' });
+        const secondaryProvider = modelProviders.create({ name: 'Non-Summary Meta Provider', kind: 'meta' });
+        modelProviders.addModel(secondaryProvider.id, { modelId: 'secondary-non-summary-model', displayName: 'Muse' });
 
         const response = await request(app)
           .patch(`/api/tiers/${created.body.id}`)
           .send({
             members: [
               { providerId: providerA.id, modelId: 'model-a', position: 0 },
-              { providerId: googleProvider.id, modelId: 'gemini-non-summary-model', position: 1 },
+              { providerId: secondaryProvider.id, modelId: 'secondary-non-summary-model', position: 1 },
             ],
           })
           .expect(200);
@@ -883,14 +883,14 @@ describe('Model Tiers API', () => {
       });
     });
 
-    it('keeps summary settings pointed at the active Google member when deleting the configured summary tier', async () => {
-      const googleProvider = modelProviders.create({ name: 'Deletion Google Provider', kind: 'google' });
-      modelProviders.addModel(googleProvider.id, { modelId: 'gemini-deletion-model', displayName: 'Gemini' });
+    it('keeps summary settings pointed at the active Meta member when deleting the configured summary tier', async () => {
+      const secondaryProvider = modelProviders.create({ name: 'Deletion Meta Provider', kind: 'meta' });
+      modelProviders.addModel(secondaryProvider.id, { modelId: 'secondary-deletion-model', displayName: 'Muse' });
       const created = await request(app)
         .post('/api/tiers')
         .send({
-          name: 'Deletion Google Summary Tier',
-          members: [{ providerId: googleProvider.id, modelId: 'gemini-deletion-model', position: 0 }],
+          name: 'Deletion Meta Summary Tier',
+          members: [{ providerId: secondaryProvider.id, modelId: 'secondary-deletion-model', position: 0 }],
         })
         .expect(201);
       const tierRef = buildTierRef(created.body.id);
@@ -904,8 +904,8 @@ describe('Model Tiers API', () => {
       await request(app).delete(`/api/tiers/${created.body.id}`).expect(204);
 
       expect(settings.getSummarySettings()).toMatchObject({
-        summaryModel: 'gemini-deletion-model',
-        summaryProviderId: googleProvider.id,
+        summaryModel: 'secondary-deletion-model',
+        summaryProviderId: secondaryProvider.id,
       });
     });
 

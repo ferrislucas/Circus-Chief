@@ -25,7 +25,7 @@ describe('Agents API', () => {
       expect(Array.isArray(res.body)).toBe(true);
 
       const agentTypes = res.body.map((a) => a.agentType).sort();
-      expect(agentTypes).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse']);
+      expect(agentTypes).toEqual(['claude-code', 'codex', 'grok-build', 'muse']);
 
       const claude = res.body.find((a) => a.agentType === 'claude-code');
       const codex = res.body.find((a) => a.agentType === 'codex');
@@ -44,7 +44,7 @@ describe('Agents API', () => {
         thinking: false,
         reasoningEffort: true,
         toolUse: true,
-        resume: false,
+        resume: true,
       });
 
       expect(muse.capabilities).toEqual({

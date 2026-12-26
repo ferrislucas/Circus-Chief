@@ -158,10 +158,8 @@ export function matchesStartFailoverEligibleError(messageOrError) {
   // reached").
   if (QUOTA_FAILOVER_PATTERNS.some(pattern => message.includes(pattern))) return true;
 
-  // Finding 6: Gemini CLI text-only rate-limit signature. The CLI runner
-  // (geminiCliRunner.js) builds failures from stderr text with
-  // `code: GEMINI_CLI_EXIT` and no numeric HTTP status, so the status-code
-  // check below cannot see them — and a bare `429 RESOURCE_EXHAUSTED`
+  // Historical text-only rate-limit signature, retained as provider-agnostic
+  // matching for compatible services. A bare `429 RESOURCE_EXHAUSTED`
   // matches neither the transient nor the quota phrases above. Require BOTH
   // halves, bounded: bare 'resource_exhausted' without a 429 is not capacity
   // evidence (it also appears in quota-configuration prose), and a bare

@@ -26,6 +26,12 @@ import { MuseExecAdapter } from './adapters/MuseExecAdapter.js';
 import { BaseAgent } from './BaseAgent.js';
 
 describe('AgentGateway', () => {
+  it('does not expose or instantiate the removed Gemini agent', () => {
+    const gateway = new AgentGateway();
+    expect(gateway.getAvailableAgents()).not.toContain('gemini');
+    expect(() => gateway.createAgent('gemini')).toThrow('Unknown agent type');
+  });
+
   it('creates a ClaudeCodeAdapter for "claude-code" type', () => {
     const gateway = new AgentGateway();
     const agent = gateway.createAgent('claude-code');
@@ -35,7 +41,7 @@ describe('AgentGateway', () => {
   it('throws descriptive error for unknown agent type', () => {
     const gateway = new AgentGateway();
     expect(() => gateway.createAgent('nonexistent')).toThrow(
-      'Unknown agent type: "nonexistent". Available: claude-code, codex, gemini, grok-build, muse'
+      'Unknown agent type: "nonexistent". Available: claude-code, codex, grok-build, muse'
     );
   });
 
@@ -54,11 +60,11 @@ describe('AgentGateway', () => {
 
   it('lists all registered agent types', () => {
     const gateway = new AgentGateway();
-    expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse']);
+    expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'grok-build', 'muse']);
 
     class FakeAdapter extends BaseAgent {}
     gateway.registerAdapter('fake', FakeAdapter);
-    expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse', 'fake']);
+    expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'grok-build', 'muse', 'fake']);
   });
 
   it('returns capabilities for registered agent types', () => {
@@ -112,7 +118,7 @@ describe('AgentGateway', () => {
         thinking: false,
         reasoningEffort: true,
         toolUse: true,
-        resume: false,
+        resume: true,
       });
       expect(caps).toEqual(CodexAdapter.capabilities);
     });
@@ -120,25 +126,22 @@ describe('AgentGateway', () => {
     it('getAllAgentCapabilities() returns entries for every registered adapter', () => {
       const gateway = new AgentGateway();
       const all = gateway.getAllAgentCapabilities();
-      expect(all).toHaveLength(5);
+      expect(all).toHaveLength(4);
       const byType = Object.fromEntries(all.map((e) => [e.agentType, e.capabilities]));
       expect(byType['claude-code']).toEqual({
         streaming: true, thinking: true, reasoningEffort: true, toolUse: true, resume: true,
       });
       expect(byType['codex']).toEqual({
-        streaming: true, thinking: false, reasoningEffort: true, toolUse: true, resume: false,
-      });
-      expect(byType['gemini']).toEqual({
-        streaming: true, thinking: false, reasoningEffort: false, toolUse: true, resume: false,
+        streaming: true, thinking: false, reasoningEffort: true, toolUse: true, resume: true,
       });
       expect(byType['muse']).toEqual({
         streaming: true, thinking: false, reasoningEffort: true, toolUse: true, resume: true,
       });
     });
 
-    it('getAvailableAgents() includes claude-code, codex, gemini, grok-build, and muse', () => {
+    it('getAvailableAgents() includes claude-code, codex, grok-build, and muse', () => {
       const gateway = new AgentGateway();
-      expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'gemini', 'grok-build', 'muse']);
+      expect(gateway.getAvailableAgents()).toEqual(['claude-code', 'codex', 'grok-build', 'muse']);
     });
   });
 

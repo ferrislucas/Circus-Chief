@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   CLAUDE_MODELS,
   OPENAI_MODELS,
-  GEMINI_MODELS,
   MUSE_MODELS,
   DEFAULT_MODEL,
   DEFAULT_OPENAI_MODEL,
@@ -11,7 +10,7 @@ import {
 } from './types.js';
 
 describe('catalog matrix completeness (FRD §0 / Phase 1 gate)', () => {
-  const catalogs = { CLAUDE_MODELS, OPENAI_MODELS, GEMINI_MODELS, MUSE_MODELS };
+  const catalogs = { CLAUDE_MODELS, OPENAI_MODELS, MUSE_MODELS };
 
   for (const [name, models] of Object.entries(catalogs)) {
     describe(name, () => {
@@ -62,12 +61,7 @@ describe('catalog matrix completeness (FRD §0 / Phase 1 gate)', () => {
     expect(OPENAI_MODELS.find((m) => m.id === 'gpt-6-astra')).toMatchObject({ lifecycle: 'current', defaultEnabled: true });
   });
 
-  it('classifies every Gemini entry as current (no superseded sibling in this catalog)', () => {
-    for (const model of GEMINI_MODELS) {
-      expect(model.lifecycle).toBe('current');
-      expect(model.defaultEnabled).toBe(true);
-    }
-  });
+
 });
 
 describe('CLAUDE_MODELS', () => {

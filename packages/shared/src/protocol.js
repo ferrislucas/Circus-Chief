@@ -84,6 +84,7 @@ export const WS_MESSAGE_TYPES = {
 
   // Tier failover events
   TIER_FAILOVER: 'tier:failover',
+  CONTEXT_REPLAY: 'context:replay',
   // Fires for each session whose tier binding was repaired server-side
   // (tier deleted/emptied) so the open session can notify instead of
   // silently changing its model.

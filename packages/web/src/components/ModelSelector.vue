@@ -207,7 +207,6 @@ function isValidModelId(modelId) {
 // is absent so legacy providers (pre-Phase-1) keep their Claude Code grouping.
 function agentTypeFor(provider) {
   if (provider?.kind === 'openai') return 'codex';
-  if (provider?.kind === 'google') return 'gemini';
   if (provider?.kind === 'meta') return 'muse';
   if (provider?.kind === 'xai') return 'grok-build';
   return 'claude-code';
@@ -216,17 +215,16 @@ function agentTypeFor(provider) {
 function agentLabelFor(provider) {
   const type = agentTypeFor(provider);
   if (type === 'codex') return 'Codex';
-  if (type === 'gemini') return 'Gemini';
   if (type === 'muse') return 'Muse';
   if (type === 'grok-build') return 'Grok Build';
   return 'Claude Code';
 }
 
 // Sort providers by:
-//   1) Agent type: Claude Code first, then Gemini, then Muse, then Codex
+//   1) Agent type: Claude Code first, then Muse, Grok Build, and Codex
 //   2) Built-in before custom within the same agent
 //   3) Alphabetical by name among custom providers
-const AGENT_SORT_ORDER = { 'claude-code': 0, 'gemini': 1, 'muse': 2, 'grok-build': 3, 'codex': 4 };
+const AGENT_SORT_ORDER = { 'claude-code': 0, 'muse': 2, 'grok-build': 3, 'codex': 4 };
 const sortedProviders = computed(() => {
   const list = [...providersStore.providers].filter(
     (p) => p.enabled !== false && (!props.allowedProviderKinds || props.allowedProviderKinds.includes(p.kind || 'anthropic'))
@@ -287,7 +285,7 @@ function hasActiveMatch(modelId, providerId) {
 }
 
 // Which provider the preserved current value belongs to. Always prefer the
-// provider that actually owns the model id (covers disabled OpenAI/Gemini
+// provider that actually owns the model id (covers disabled OpenAI
 // models on a session whose `providerId` was never stored -- e.g. a session
 // created via the API with only `model` set), then a built-in model-id
 // prefix inference for a soft-removed row not present in the bulk payload.
@@ -318,7 +316,6 @@ function providerHasCurrentModel(provider) {
 function inferredBuiltInProviderId(modelId) {
   if (!modelId) return null;
   const kind = modelId.startsWith('gpt-') ? 'openai'
-    : modelId.startsWith('gemini-') ? 'google'
       : modelId.startsWith('muse-') ? 'meta'
         : modelId.startsWith('claude-') ? 'anthropic'
           : null;

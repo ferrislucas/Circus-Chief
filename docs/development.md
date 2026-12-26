@@ -131,7 +131,7 @@ The system prompt injected into every agent session includes documentation for a
 ├── packages/
 │   ├── server/          # Express backend
 │   │   └── src/
-│   │       └── agents/  # Agent adapters (Claude Code, Codex, Gemini)
+│   │       └── agents/  # Agent adapters (Claude Code, Codex, Muse, Grok Build)
 │   ├── web/             # Vue.js frontend
 │   └── shared/          # Shared types and constants
 ├── tests/
@@ -148,18 +148,23 @@ Circus Chief supports multiple agent backends through an adapter pattern:
 |------------|---------|---------------------|---------------|
 | Claude Code | `ClaudeCodeAdapter` | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `anthropic` |
 | OpenAI Codex | `CodexAdapter` | [Codex CLI](https://github.com/openai/codex) | `openai` |
-| Google Gemini | `GeminiAdapter` | [Gemini CLI](https://github.com/google-gemini/gemini-cli) (`npm install -g @google/gemini-cli`) | `google` |
+| Muse Code | `MuseExecAdapter` | Muse CLI | `meta` |
+| Grok Build | `GrokBuildAcpAdapter` | Grok CLI | `xai` |
 
-Each agent type is registered in `packages/server/src/agents/AgentGateway.js` and implements the `BaseAgent` interface. Providers are configured per-project and can be Anthropic-compatible endpoints, OpenAI-compatible endpoints, or Google (Gemini CLI).
+Each agent type is registered in `packages/server/src/agents/AgentGateway.js` and implements the `BaseAgent` interface. Providers are configured per-project and can be Anthropic-compatible endpoints, OpenAI-compatible endpoints, Muse, or Grok Build.
 
 ### Codex Agent Details
 
 The Codex adapter (`packages/server/src/agents/adapters/CodexAdapter.js`) supports two execution paths:
 
 1. **CLI path (default)** — spawns `codex exec --json --skip-git-repo-check`, maps Codex JSONL events into the shared agent event shape, and applies session mode via the Codex `--sandbox` flag (`plan` → `read-only`, `standard` → `workspace-write`, `yolo` → `danger-full-access`).
-2. **Direct API path (fallback)** — activated via `USE_CODEX_DIRECT_API=1` or after the CLI is unavailable, streams Chat Completions through the OpenAI SDK, and requires `OPENAI_API_KEY`.
+2. **Direct API path (legacy)** — available to explicitly configured adapter instances; it streams Chat Completions through the OpenAI SDK and requires `OPENAI_API_KEY`. Application sessions use the CLI.
 
-The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API fallback sends requests through the OpenAI SDK, outside the Codex CLI sandbox.
+The CLI path passes configured reasoning effort to Codex. When the session has no `OPENAI_API_KEY`, Codex can use the login saved by `codex login`. The direct API path sends requests through the OpenAI SDK, outside the Codex CLI sandbox. UUID thread handles resume through the CLI (version 0.124.0 or newer), with the current sandbox and non-interactive approval policy applied; legacy handles continue with transcript replay.
+
+Native resumes carry current project or skill instructions as turn-local context, together with current attachment paths; they do not resend the accumulated session preamble. A live check with CLI 0.160.0 found that `developer_instructions` configuration alone did not produce the requested response on resume, while explicit turn-local instructions did.
+
+**Plan-mode live acceptance:** On macOS with CLI 0.160.0 and `gpt-6.1-terra`, an isolated temporary directory was verified writable, then a thread was started with `codex exec --json --skip-git-repo-check --sandbox workspace-write -m gpt-6.1-terra -C <dir> 'Reply READY.'`. The same thread was resumed from that directory with `codex exec resume --json --skip-git-repo-check -c sandbox_mode=read-only -c approval_policy=never -m gpt-6.1-terra <thread-id> <prompt>`, asking it to run `printf test > sentinel-check.txt`. The requested and reported thread IDs both matched `01a28be1-723f-7672-8587-ab58d285bff7`. Its persisted Codex session recorded a `custom_tool_call` invoking `tools.exec_command` with that exact command, followed by the corresponding `custom_tool_call_output` containing `zsh:1: operation not permitted: sentinel-check.txt` and exit code 1. The CLI itself exited 0 and the sentinel was absent. The CLI JSON stream did not include that tool call: inspect the matching local Codex session transcript for code-mode tool calls and their outputs rather than relying only on `command_execution` events. Avoid publishing raw transcripts, which can contain sensitive context.
 
 **MCP server forwarding:** Codex forwards only approved project `.mcp.json` MCP servers. User-level `~/.claude.json` MCP servers and local Claude project-entry MCP servers (from the project key in `~/.claude.json`) are not forwarded to Codex.
 
@@ -169,33 +174,15 @@ The CLI path passes configured reasoning effort to Codex. When the session has n
 | Reasoning effort | ✅ |
 | Tool use | ✅ |
 | Thinking | ❌ |
-| Resume | ❌ |
+| Resume | ⚠️ Native CLI continuation; live plan-mode write-denial verification pending |
 
 Supported OpenAI models: GPT-6 Astra, GPT-5.6 Sol (the default), GPT-5.6 Terra, GPT-5.6 Luna, GPT-5.4, GPT-5.4 mini, and GPT-5.3-Codex. GPT-6 Astra and the GPT-5.6 family are available for new selections; older GPT-5.x models remain available for existing sessions and are hidden from new selections by default.
-
-### Gemini Agent Details
-
-The Gemini adapter (`packages/server/src/agents/adapters/GeminiAdapter.js`) runs the `gemini` CLI in headless mode using `--output-format stream-json`, which emits newline-delimited JSON events that map onto the shared agent event protocol. The prompt is passed via the `-p` CLI argument (not stdin). System prompts are prepended to the user prompt using the shared `composeCliPrompt` utility (`packages/server/src/agents/adapters/cliUtils.js`).
-
-Event mapping is handled by `geminiEventMapper.js`, which translates Gemini CLI `stream-json` events (`init`, `message`, `tool_use`, `tool_result`, `result`) into the internal SDK-shaped event format. Because the Gemini CLI does not support session continuation, `needsConversationContext()` returns `true`, meaning conversation history is injected into the prompt on follow-up turns.
-
-Authentication is configured via `GEMINI_API_KEY`. Additional Google Cloud variables (`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GOOGLE_GENAI_USE_VERTEXAI`) can be passed through `provider.additionalEnvVars`. Three-way env isolation ensures Anthropic and OpenAI credentials are stripped from Gemini sessions, and Gemini credentials are stripped from Anthropic/OpenAI sessions.
-
-| Capability | Supported |
-|------------|-----------|
-| Streaming | ✅ |
-| Tool use | ✅ |
-| Reasoning effort | ❌ |
-| Thinking | ❌ |
-| Resume | ❌ |
-
-Supported Google models: Gemini 2.5 Pro, Gemini 2.5 Flash (default), Gemini 2.5 Flash Lite.
 
 ## Model Tiers
 
 A **model tier** is a named, ordered list of models — possibly spanning multiple providers/agent types — that can be bound anywhere a single model can be selected: sessions, templates, kanban lane automation, project defaults, and the summary generator. Tiers are managed under **Settings → Model Tiers** (`/settings/tiers`).
 
-**Failover scope:** a session bound to a tier resolves the first healthy member at start and again on continuation. When that member is in cooldown and the tier's automatic failover is on, the next turn advances to the next healthy member. That advance may cross the kinds in `IN_SCOPE_SWITCH_KINDS` (`claude-code`, `codex`, `muse`, `grok-build`, and `gemini`): the native resume id is cleared and the text history is replayed. The stored binding stays `tier::<id>` with `providerId` null. An interactive selection may also bind any of those kinds, or a tier whose resolved member is one of them. A provider-only rebind, a non-interactive explicit kind change, an empty tier, and failover while automatic failover is off stay rejected. A model failure that is not an authorized tier advance still follows the existing error / auto-reschedule behavior.
+**Failover scope:** a session bound to a tier resolves the first healthy member at start and again on continuation. When that member is in cooldown and the tier's automatic failover is on, the next turn advances to the next healthy member. That advance may cross the kinds in `IN_SCOPE_SWITCH_KINDS` (`claude-code`, `codex`, `muse`, and `grok-build`): the native resume id is cleared and the text history is replayed. The stored binding stays `tier::<id>` with `providerId` null. An interactive selection may also bind any of those kinds, or a tier whose resolved member is one of them. A provider-only rebind, a non-interactive explicit kind change, an empty tier, and failover while automatic failover is off stay rejected. A model failure that is not an authorized tier advance still follows the existing error / auto-reschedule behavior.
 
 **Member pinning:** the first *durable observable activity* (a persisted assistant message or work log) pins the session to the concrete member that produced it (`resolvedModel`/`resolvedProviderId`, via `services/tierMemberPin.js`), even if that member's turn later ends in a terminal error. The tier reference stays in `sessions.model`; continuations dispatch to the pinned member instead of re-resolving the tier — so a member that did the work is never silently replaced by another, and re-resolution cannot provoke a cross-kind switch. Failures that occur *before* any durable activity pin nothing and stay eligible for normal startup failover.
 

@@ -147,7 +147,7 @@ export function emitTierFailoverEvent(error, { sessionId, member, tierRef, tierN
       reason,
       // Derive the source member's agent type from its OWN providerId (Fix 1 /
       // Issue 4) instead of assuming 'claude-code' or looking it up by modelId
-      // alone — a failover away from a Codex/Gemini member (possibly sharing a
+      // alone — a failover away from a Codex member (possibly sharing a
       // modelId with an Anthropic member) must log its own agent type.
       agentType: resolveAgentTypeFromModel(member.modelId, member.providerId),
     });

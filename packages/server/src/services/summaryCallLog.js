@@ -2,7 +2,7 @@
  * summaryCallLog.js — shared agent-call logging for summary model dispatches.
  *
  * Extracted from summaryModelClient.js so the dispatcher stays within its
- * size budget. Every summary route (Anthropic, OpenAI/codex-cli, Google,
+ * size budget. Every summary route (Anthropic, OpenAI/codex-cli,
  * muse-cli, grok-cli) opens its call through {@link startOpenAISummaryLog}
  * and reports token usage through {@link logOpenAIUsage}. The CLI runners
  * below are the same extraction: one logged invocation per process route.

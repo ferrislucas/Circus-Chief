@@ -33,7 +33,7 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
   let startedGrokSession;
   let anthropicProvider;
   let openaiProvider;
-  let googleProvider;
+  let secondaryProvider;
   let xaiProvider;
 
   const GROK_MESSAGE_MODEL = 'grok-message-test';
@@ -84,16 +84,16 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
       tier: 'custom',
     });
 
-    // Google-kind provider for Gemini models (FR3: gemini cross-kind stays blocked).
-    googleProvider = modelProviders.create({
-      name: 'Google Provider',
-      baseUrl: 'https://generativelanguage.example',
+    // A second supported provider for cross-kind message coverage.
+    secondaryProvider = modelProviders.create({
+      name: 'Meta Provider',
+      baseUrl: 'https://provider.example',
       authToken: 'key-g',
-      kind: 'google',
+      kind: 'meta',
     });
-    modelProviders.addModel(googleProvider.id, {
-      modelId: 'gemini-flash-test',
-      displayName: 'Gemini Flash Test',
+    modelProviders.addModel(secondaryProvider.id, {
+      modelId: 'secondary-flash-test',
+      displayName: 'Muse Flash Test',
       tier: 'custom',
     });
 
@@ -132,7 +132,7 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
     sessions.update(startedClaudeSession.id, { status: 'stopped' });
     conversationMessages.create(startedClaudeSession.id, 'assistant', 'prior answer');
 
-    // Started Grok session for the grok → gemini block pin (FR7).
+    // Started Grok session for cross-kind message coverage.
     startedGrokSession = sessions.create(project.id, 'Started Grok Session', 'hi', {
       model: GROK_MESSAGE_MODEL,
       providerId: xaiProvider.id,
@@ -173,7 +173,7 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
       /* noop */
     }
     try {
-      modelProviders.delete(googleProvider.id);
+      modelProviders.delete(secondaryProvider.id);
     } catch {
       /* noop */
     }
@@ -297,17 +297,17 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
     );
   });
 
-  it('Started Grok session + Gemini model → 200 and dispatched', async () => {
+  it('Started Grok session + Muse model → 200 and dispatched', async () => {
     const res = await request(app)
       .post(`/api/sessions/${startedGrokSession.id}/message`)
-      .send({ content: 'follow-up', model: 'gemini-flash-test' });
+      .send({ content: 'follow-up', model: 'secondary-flash-test' });
 
     expect(res.status).toBe(200);
     expect(continueSession).toHaveBeenCalledWith(
       startedGrokSession.id,
       'follow-up',
       expect.anything(),
-      expect.objectContaining({ model: 'gemini-flash-test', interactive: true }),
+      expect.objectContaining({ model: 'secondary-flash-test', interactive: true }),
     );
   });
 
@@ -447,31 +447,31 @@ describe('Sessions Messages API — POST /:id/message cross-kind guard (Phase 7)
     }
   });
 
-  it('Claude session + Gemini model → 200 and dispatched', async () => {
+  it('Claude session + Muse model → 200 and dispatched', async () => {
     const res = await request(app)
       .post(`/api/sessions/${claudeSession.id}/message`)
-      .send({ content: 'follow-up', model: 'gemini-flash-test' });
+      .send({ content: 'follow-up', model: 'secondary-flash-test' });
 
     expect(res.status).toBe(200);
     expect(continueSession).toHaveBeenCalledWith(
       claudeSession.id,
       'follow-up',
       expect.anything(),
-      expect.objectContaining({ model: 'gemini-flash-test', interactive: true }),
+      expect.objectContaining({ model: 'secondary-flash-test', interactive: true }),
     );
   });
 
-  it('Codex session + Gemini model → 200 and dispatched', async () => {
+  it('Codex session + Muse model → 200 and dispatched', async () => {
     const res = await request(app)
       .post(`/api/sessions/${codexSession.id}/message`)
-      .send({ content: 'follow-up', model: 'gemini-flash-test' });
+      .send({ content: 'follow-up', model: 'secondary-flash-test' });
 
     expect(res.status).toBe(200);
     expect(continueSession).toHaveBeenCalledWith(
       codexSession.id,
       'follow-up',
       expect.anything(),
-      expect.objectContaining({ model: 'gemini-flash-test', interactive: true }),
+      expect.objectContaining({ model: 'secondary-flash-test', interactive: true }),
     );
   });
 

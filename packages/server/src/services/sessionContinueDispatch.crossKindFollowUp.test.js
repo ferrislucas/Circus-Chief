@@ -70,7 +70,7 @@ import { activeSessions } from './sessionExecutionOwnership.js';
 const SOL = 'gpt-6.1-sol';
 const FLASH = 'GLM-5.3-Flash';
 const GLM = 'GLM-5.3';
-const GEMINI = 'gemini-follow-up';
+const SECONDARY = 'secondary-follow-up';
 
 const noop = vi.fn();
 const mockCallbacks = {
@@ -82,7 +82,7 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
   let project;
   let openai;
   let zai;
-  let google;
+  let secondary;
   let tier;
 
   beforeEach(() => {
@@ -97,8 +97,8 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
     zai = modelProviders.create({ name: 'Z.ai Follow-up', kind: 'anthropic' });
     modelProviders.addModel(zai.id, { modelId: FLASH, displayName: 'Flash' });
     modelProviders.addModel(zai.id, { modelId: GLM, displayName: 'GLM' });
-    google = modelProviders.create({ name: 'Google Follow-up', kind: 'google' });
-    modelProviders.addModel(google.id, { modelId: GEMINI, displayName: 'Gemini' });
+    secondary = modelProviders.create({ name: 'Meta Follow-up', kind: 'meta' });
+    modelProviders.addModel(secondary.id, { modelId: SECONDARY, displayName: 'Muse' });
     tier = modelTiers.create({
       name: 'High Follow-up',
       members: [
@@ -112,7 +112,7 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
   afterEach(() => {
     clearUnhealthy(openai.id, SOL);
     try { modelTiers.delete(tier.id); } catch { /* noop */ }
-    try { modelProviders.delete(google.id); } catch { /* noop */ }
+    try { modelProviders.delete(secondary.id); } catch { /* noop */ }
     try { modelProviders.delete(zai.id); } catch { /* noop */ }
     try { modelProviders.delete(openai.id); } catch { /* noop */ }
     try { projects.delete(project.id); } catch { /* noop */ }
@@ -181,16 +181,16 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
     expect(binding(session)).toEqual(before);
   });
 
-  it('accepts an interactive Gemini follow-up and clears the resume chain', () => {
+  it('accepts an interactive Muse follow-up and clears the resume chain', () => {
     const session = createCodexTierSession();
 
-    const { session: updated } = buildContinueModelAndEnv(session, session.id, GEMINI, {
-      providerId: google.id, interactive: true,
+    const { session: updated } = buildContinueModelAndEnv(session, session.id, SECONDARY, {
+      providerId: secondary.id, interactive: true,
     });
 
-    expect(updated.model).toBe(GEMINI);
-    expect(updated.providerId).toBe(google.id);
-    expect(updated.agentType).toBe('gemini');
+    expect(updated.model).toBe(SECONDARY);
+    expect(updated.providerId).toBe(secondary.id);
+    expect(updated.agentType).toBe('muse');
     expect(conversations.getActiveBySessionId(session.id).claudeSessionId).toBeNull();
   });
 
@@ -265,20 +265,20 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
     expect(updated.resolvedProviderId).toBe(zai.id);
   });
 
-  it('advances a cooled snapshot onto a Gemini successor', () => {
-    const geminiTier = modelTiers.create({
-      name: 'Gemini successor',
+  it('advances a cooled snapshot onto a Muse successor', () => {
+    const secondaryTier = modelTiers.create({
+      name: 'Muse successor',
       members: [
         { providerId: openai.id, modelId: SOL, position: 0 },
-        { providerId: google.id, modelId: GEMINI, position: 1 },
+        { providerId: secondary.id, modelId: SECONDARY, position: 1 },
       ],
       autoFailoverEnabled: true,
     });
     try {
-      const row = sessions.create(project.id, 'Gemini successor', 'prompt', 'standard');
+      const row = sessions.create(project.id, 'Muse successor', 'prompt', 'standard');
       sessions.update(row.id, {
         status: 'waiting',
-        model: buildTierRef(geminiTier.id),
+        model: buildTierRef(secondaryTier.id),
         agentType: 'codex',
         resolvedModel: SOL,
         resolvedProviderId: openai.id,
@@ -296,13 +296,13 @@ describe('sessionContinueDispatch — explicit follow-up kind switch', () => {
         interactive: false,
       });
 
-      expect(effectiveModel).toBe(GEMINI);
-      expect(updated.agentType).toBe('gemini');
-      expect(updated.model).toBe(buildTierRef(geminiTier.id));
+      expect(effectiveModel).toBe(SECONDARY);
+      expect(updated.agentType).toBe('muse');
+      expect(updated.model).toBe(buildTierRef(secondaryTier.id));
       expect(conversations.getActiveBySessionId(session.id).claudeSessionId).toBeNull();
     } finally {
       clearUnhealthy(openai.id, SOL);
-      try { modelTiers.delete(geminiTier.id); } catch { /* noop */ }
+      try { modelTiers.delete(secondaryTier.id); } catch { /* noop */ }
     }
   });
 });

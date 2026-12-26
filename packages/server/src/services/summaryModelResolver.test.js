@@ -293,26 +293,26 @@ describe('summaryModelResolver', () => {
       expect(resolved.isDefault).toBe(false);
     });
 
-    it('resolves the active Google tier member for Google summary dispatch', async () => {
+    it('resolves the active Meta tier member for Muse summary dispatch', async () => {
       const { buildTierRef } = await import('@circuschief/shared');
-      const googleProvider = modelProviders.create({ name: 'Summary Resolver Google Provider', kind: 'google' });
-      modelProviders.addModel(googleProvider.id, {
-        modelId: 'summary-resolver-gemini-model',
-        displayName: 'Gemini Model',
+      const secondaryProvider = modelProviders.create({ name: 'Summary Resolver Meta Provider', kind: 'meta' });
+      modelProviders.addModel(secondaryProvider.id, {
+        modelId: 'summary-resolver-secondary-model',
+        displayName: 'Muse Model',
       });
       const tier = suite.modelTiers.create({
-        name: 'Google Summary Tier',
-        members: [{ providerId: googleProvider.id, modelId: 'summary-resolver-gemini-model', position: 0 }],
+        name: 'Meta Summary Tier',
+        members: [{ providerId: secondaryProvider.id, modelId: 'summary-resolver-secondary-model', position: 0 }],
       });
 
       const resolved = resolveSummaryModel({ summaryModel: buildTierRef(tier.id), summaryProviderId: null });
 
-      expect(resolved.model).toBe('summary-resolver-gemini-model');
-      expect(resolved.kind).toBe('google');
-      expect(resolved.providerId).toBe(googleProvider.id);
+      expect(resolved.model).toBe('summary-resolver-secondary-model');
+      expect(resolved.kind).toBe('meta');
+      expect(resolved.providerId).toBe(secondaryProvider.id);
       expect(resolved.isDefault).toBe(false);
 
-      modelProviders.delete(googleProvider.id);
+      modelProviders.delete(secondaryProvider.id);
     });
 
     it('routes to OpenAI when the active tier member is an OpenAI model', async () => {

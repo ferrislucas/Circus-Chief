@@ -146,7 +146,7 @@ export function resolveDurableProviderId(modelId, providerIdHint = null) {
  * provider itself — passing it straight to {@link resolveProviderMetadataFromModel}
  * would silently fail to find an owning provider and fall through to the
  * Anthropic default's metadata, which is wrong whenever the tier's actual
- * active member belongs to a different provider (e.g. an OpenAI/Google tier
+ * active member belongs to a different provider (e.g. an OpenAI/Meta tier
  * member). This helper resolves the tier to its currently active member
  * first — via the same resolver used by start/continue execution — before
  * looking up commit-attribution metadata, so worktree setup for a
@@ -170,17 +170,16 @@ export function resolveCommitAttributionOverrideForModel(modelOrRef) {
  * Uses the owning provider's kind:
  *   - anthropic → claude-code
  *   - openai    → codex
- *   - google    → gemini
  *   - meta      → muse
  *   - xai       → grok-build
  * Falls back to 'claude-code' for null / unknown / tier-name inputs.
  *
  * Provider-aware (Fix 1): when `providerId` is supplied and owns `modelId`,
  * the agent type is derived from THAT provider — required whenever tier
- * members can cross Anthropic/OpenAI/Google with a duplicate `modelId`.
+ * members can cross Anthropic/OpenAI/Meta with a duplicate `modelId`.
  * @param {string|null} modelId
  * @param {string|null} [providerId] - Optional explicit provider hint
- * @returns {string} 'claude-code' | 'codex' | 'gemini' | 'muse' | 'grok-build'
+ * @returns {string} 'claude-code' | 'codex' | 'muse' | 'grok-build'
  */
 export function resolveAgentTypeFromModel(modelId, providerId = null) {
   if (!modelId) return 'claude-code';
@@ -193,7 +192,6 @@ export function resolveAgentTypeFromModel(modelId, providerId = null) {
   // Fallback for test doubles that don't implement getAgentTypeForProvider:
   // derive from kind directly.
   if (provider.kind === 'openai') return 'codex';
-  if (provider.kind === 'google') return 'gemini';
   if (provider.kind === 'meta') return 'muse';
   if (provider.kind === 'xai') return 'grok-build';
   return 'claude-code';
@@ -217,13 +215,11 @@ export function buildProviderEnv(provider) {
   const kind = provider.kind || 'anthropic';
   const env = kind === 'openai'
     ? buildOpenAIProviderEnv(provider)
-    : kind === 'google'
-      ? buildGoogleProviderEnv(provider)
-      : kind === 'meta'
-        ? buildMetaProviderEnv(provider)
-        : kind === 'xai'
-          ? buildXaiProviderEnv(provider)
-          : buildAnthropicProviderEnv(provider);
+    : kind === 'meta'
+      ? buildMetaProviderEnv(provider)
+      : kind === 'xai'
+        ? buildXaiProviderEnv(provider)
+        : buildAnthropicProviderEnv(provider);
 
   if (provider.apiTimeoutMs) {
     env.API_TIMEOUT_MS = String(provider.apiTimeoutMs);
@@ -236,12 +232,6 @@ export function buildProviderEnv(provider) {
 
   logProviderEnv(provider, kind, env);
 
-  return env;
-}
-
-function buildGoogleProviderEnv(provider) {
-  const env = {};
-  if (provider.authToken) env.GEMINI_API_KEY = provider.authToken;
   return env;
 }
 
@@ -330,13 +320,12 @@ function isSdkDefaultBuiltInAnthropic(provider) {
  * SDK-default strip (null provider, or a validated built-in Anthropic tier
  * member), or the per-kind policy for a configured provider.
  * @param {Object|null} provider - Provider object or null for agent defaults
- * @returns {string} 'sdk-default' | 'openai' | 'google' | 'meta' | 'xai' | 'anthropic'
+ * @returns {string} 'sdk-default' | 'openai' | 'meta' | 'xai' | 'anthropic'
  */
 function resolveSessionEnvPolicy(provider) {
   if (!provider || isSdkDefaultBuiltInAnthropic(provider)) return 'sdk-default';
   const kind = provider.kind || 'anthropic';
   if (kind === 'openai') return 'openai';
-  if (kind === 'google') return 'google';
   if (kind === 'meta') return 'meta';
   if (kind === 'xai') return 'xai';
   return 'anthropic';
@@ -352,8 +341,8 @@ function resolveSessionEnvPolicy(provider) {
  *   - provider.kind === 'openai': Claude-only envs (MAX_THINKING_TOKENS,
  *     CLAUDE_CODE_EFFORT_LEVEL) are NOT set, and any ANTHROPIC_* vars from
  *     process.env are stripped so Claude env doesn't leak into Codex sessions.
- *   - provider.kind === 'google' / 'meta': same cross-kind stripping for
- *     Gemini / Muse sessions.
+ *   - provider.kind === 'meta': same cross-kind stripping for
+ *     Muse sessions.
  *   - provider === null: strip BOTH kinds' auth/base-url vars so host env
  *     doesn't bleed into the SDK defaults.
  *   - built-in Anthropic provider (Official Anthropic tier member): same
@@ -387,8 +376,6 @@ export function buildSessionEnv(provider, thinkingEnabled = false, effortLevel =
     stripProviderRuntimeEnv(sessionEnv);
   } else if (policy === 'openai') {
     applyOpenAISessionEnv(sessionEnv, providerEnv);
-  } else if (policy === 'google') {
-    applyGoogleSessionEnv(sessionEnv, providerEnv);
   } else if (policy === 'meta') {
     applyMetaSessionEnv(sessionEnv, providerEnv);
   } else if (policy === 'xai') {
@@ -428,13 +415,6 @@ function stripProviderRuntimeEnv(env) {
   delete target.GOOGLE_CLOUD_PROJECT;
   delete target.GOOGLE_CLOUD_LOCATION;
   delete target.GOOGLE_GENAI_USE_VERTEXAI;
-}
-
-function applyGoogleSessionEnv(sessionEnv, providerEnv) {
-  stripAnthropicHostEnv(sessionEnv);
-  stripOpenAIHostEnv(sessionEnv);
-  // Apply provider-specific env vars
-  Object.assign(sessionEnv, providerEnv);
 }
 
 function applyMetaSessionEnv(sessionEnv, providerEnv) {
