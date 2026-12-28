@@ -146,7 +146,7 @@ describe('Workspace facade API', () => {
 
     it('serves the parent-picker contract: roots only, no archived, newest first', async () => {
       const older = sessions.create(project.id, 'Older Completed', 'p1');
-      sessions.create(project.id, 'Child of older', 'p2', { parentSessionId: older.id });
+      const child = sessions.create(project.id, 'Child of older', 'p2', { parentSessionId: older.id });
       sessions.update(older.id, { status: 'completed' });
 
       const newer = sessions.create(project.id, 'Newer Completed', 'p3');
@@ -155,6 +155,17 @@ describe('Workspace facade API', () => {
       const archived = sessions.create(project.id, 'Archived root', 'p4');
       sessions.update(archived.id, { status: 'completed' });
       sessions.update(archived.id, { archived: true });
+
+      // Creates inside one millisecond share an activity timestamp, and the
+      // card sort then falls through to session id. Pin the tree so recency
+      // is the thing this assertion measures.
+      const stamp = sessions.db.prepare(
+        'UPDATE sessions SET created_at = ?, updated_at = ?, last_activity_at = ? WHERE id = ?',
+      );
+      stamp.run(1_000, 1_000, 1_000, older.id);
+      stamp.run(1_100, 1_100, 1_100, child.id);
+      stamp.run(2_000, 2_000, 2_000, newer.id);
+      stamp.run(3_000, 3_000, 3_000, archived.id);
 
       const res = await request(app)
         .get(`/api/projects/${project.id}/workspaces?view=cards&limit=200`)

@@ -13,8 +13,13 @@ def process_running(pid):
         return True
     try:
         with open('/proc/%d/stat' % pid) as stat:
-            return stat.read().rsplit(')', 1)[1].split()[0] != 'Z'
-    except FileNotFoundError:
+            # read() raises ProcessLookupError when the process exits after open().
+            fields = stat.read().rsplit(')', 1)
+            state = fields[1].split() if len(fields) > 1 else []
+            if not state:
+                return False
+            return state[0] != 'Z'
+    except (FileNotFoundError, ProcessLookupError):
         return False  # The process exited between the two checks.
 
 with tempfile.TemporaryDirectory() as directory:
