@@ -455,7 +455,7 @@ function scrollToInitialTarget() {
       return;
     }
   }
-  conversationMessagesRef.value?.scrollToBottom(true);
+  conversationMessagesRef.value?.scrollToBottom?.(true);
 }
 
 onUnmounted(() => {

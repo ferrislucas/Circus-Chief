@@ -234,10 +234,15 @@ describe('ConversationTab fork wiring (FR-2, FR-4, FR-6, FR-20, AC-1, AC-3, AC-6
       name: 'ConversationMessages',
       props: ['stickyHeaderRef'],
       emits: ['fork', 'switch-fork'],
+      methods: {
+        scrollToBottom: vi.fn(),
+        scrollToClaudesTurn: vi.fn(),
+      },
       template: '<div />',
     };
     const wrapper = mountTab({ stickyHeaderRef: header }, { ConversationMessages: MessagesStub });
     await flushAll(wrapper);
+    expect(MessagesStub.methods.scrollToBottom).toHaveBeenCalledWith(true);
     const messages = wrapper.findComponent(MessagesStub);
     expect(messages.props('stickyHeaderRef')).toBe(header);
     messages.vm.$emit('fork', 'a1');
