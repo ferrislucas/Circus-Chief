@@ -7,7 +7,7 @@ let negativeUntil = 0;
 
 /**
  * Parse `grok models` output. Accepts a JSON array or object with a models
- * list, otherwise non-empty lines whose first token looks like a model id.
+ * list, otherwise complete model rows with an optional bullet and default marker.
  * Nothing here is a hardcoded catalog.
  *
  * @param {string} text
@@ -98,9 +98,15 @@ export async function rememberGrokModels(modelIds) {
 }
 
 export function upsertGrokModels(modelProviders, modelIds) {
-  const provider = modelProviders.getById?.(XAI_PROVIDER_ID);
-  if (!provider || typeof modelProviders.addModel !== 'function') return [];
-  const existing = new Set((provider.models || []).map((model) => model.modelId));
+  let existing;
+  try {
+    const provider = modelProviders.getById?.(XAI_PROVIDER_ID);
+    if (!provider || typeof modelProviders.addModel !== 'function' || typeof modelProviders.getModels !== 'function') return [];
+    // Removed rows are known too: addModel would otherwise restore them.
+    existing = new Set(modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true }).map((model) => model.modelId));
+  } catch {
+    return [];
+  }
   const added = [];
   for (const modelId of modelIds) {
     if (existing.has(modelId)) continue;
@@ -125,18 +131,20 @@ export function upsertGrokModels(modelProviders, modelIds) {
  * exist or a recent probe found nothing.
  */
 export async function refreshGrokCatalogIfEmpty({ spawnImpl, modelProviders, now = Date.now() } = {}) {
-  const providers = modelProviders || (await import('../database.js')).modelProviders;
-  const provider = providers.getById?.(XAI_PROVIDER_ID);
+  let providers;
+  let provider;
+  try {
+    providers = modelProviders || (await import('../database.js')).modelProviders;
+    provider = providers.getById?.(XAI_PROVIDER_ID);
+  } catch {
+    return { skipped: true };
+  }
   if (!provider) return { skipped: true };
   if (provider.models?.length) return { skipped: true, reason: 'catalog-present' };
   if (now < negativeUntil) return { skipped: true, reason: 'cached-negative' };
   const probe = await probeGrokModels({ spawnImpl });
-  if (!probe.models.length) {
-    negativeUntil = Date.now() + NEGATIVE_TTL_MS;
-    return probe;
-  }
-  negativeUntil = 0;
-  upsertGrokModels(providers, probe.models);
+  const added = upsertGrokModels(providers, probe.models);
+  negativeUntil = added.length ? 0 : now + NEGATIVE_TTL_MS;
   return probe;
 }
 

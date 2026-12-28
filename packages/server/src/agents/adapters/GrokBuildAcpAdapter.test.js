@@ -1,8 +1,10 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it } from 'vitest';
+import { modelProviders } from '../../database.js';
+import { rememberGrokModels, XAI_PROVIDER_ID } from '../../services/grokBuildDiscovery.js';
 import { GrokBuildAcpAdapter } from './GrokBuildAcpAdapter.js';
 
-function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', configVia = 'top' } = {}) {
+function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', configVia = 'top', availableModels = ['grok-build'] } = {}) {
   const stdout = new EventEmitter();
   const child = new EventEmitter();
   let buffer = '';
@@ -40,7 +42,7 @@ function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', c
           protocolVersion: 1,
           agentCapabilities: { loadSession },
           authMethods: [{ id: 'cached_token' }],
-          _meta: { modelState: { currentModelId: 'grok-build', availableModels: ['grok-build'] } },
+          _meta: { modelState: { currentModelId: 'grok-build', availableModels } },
         },
       });
     } else if (message.method === 'authenticate') {
@@ -105,6 +107,31 @@ async function collect(generator) {
 }
 
 describe('GrokBuildAcpAdapter', () => {
+  it('does not restore removed models during session start', async () => {
+    const row = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4.5', displayName: 'grok-4.5' });
+    modelProviders.removeModel(row.id);
+    const removedAt = modelProviders.getModelById(row.id).removedAt;
+    const discovery = [];
+    const agent = new GrokBuildAcpAdapter({
+      spawnImpl: createPeer({ availableModels: ['grok-4.7', 'grok-4.5'] }).spawn,
+      rememberModels: (ids) => { const pending = rememberGrokModels(ids); discovery.push(pending); return pending; },
+    });
+    const events = await collect(agent.execute({ prompt: 'Hello', options: { cwd: '/work/tree', env: {} } }));
+    await Promise.all(discovery);
+    expect(events.at(-1).type).toBe('result');
+    expect(modelProviders.getModelById(row.id).removedAt).toBe(removedAt);
+    expect(modelProviders.getModels(XAI_PROVIDER_ID).map((model) => model.modelId)).toEqual(['grok-4.7']);
+    expect(modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true })).toHaveLength(2);
+  });
+
+  it('completes a turn when discovery throws or rejects', async () => {
+    for (const rememberModels of [() => { throw new Error('busy'); }, () => Promise.reject(new Error('busy'))]) {
+      const agent = new GrokBuildAcpAdapter({ spawnImpl: createPeer().spawn, rememberModels });
+      const events = await collect(agent.execute({ prompt: 'Hello', options: { cwd: '/work/tree', env: {} } }));
+      expect(events.at(-1).type).toBe('result');
+    }
+  });
+
   it('runs a first turn in the Circus worktree and streams text once', async () => {
     const peer = createPeer();
     const seen = [];

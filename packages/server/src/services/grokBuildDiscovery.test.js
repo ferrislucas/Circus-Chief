@@ -1,8 +1,11 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it } from 'vitest';
+import { modelProviders } from '../database.js';
+import { databaseManager } from '../db/DatabaseManager.js';
 import {
   _resetGrokDiscoveryCacheForTests,
   parseGrokModelsOutput,
+  rememberGrokModels,
   probeGrokModels,
   refreshGrokCatalogIfEmpty,
   upsertGrokModels,
@@ -40,10 +43,49 @@ describe('grok model discovery', () => {
     ]);
   });
 
+  it('preserves removed and customized rows while adding new ids idempotently', () => {
+    const active = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4.7', displayName: 'Mine' });
+    modelProviders.updateModel(active.id, { enabled: false, description: 'custom' });
+    const removed = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4.5', displayName: 'Removed' });
+    modelProviders.removeModel(removed.id);
+    const before = modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true });
+    expect(upsertGrokModels(modelProviders, ['grok-4.7', 'grok-4.5', 'grok-5'])).toEqual(['grok-5']);
+    const after = modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true });
+    for (const row of before) expect(after.find((item) => item.id === row.id)).toEqual(row);
+    expect(after.find((item) => item.modelId === 'grok-5')).toMatchObject({ displayName: 'grok-5', description: 'Reported by the local Grok Build CLI', tier: 'custom', enabled: true, sortOrder: 2 });
+    expect(upsertGrokModels(modelProviders, ['grok-4.7', 'grok-4.5', 'grok-5'])).toEqual([]);
+    expect(modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true })).toEqual(after);
+  });
+
+  it('swallows repository lookup errors', async () => {
+    const broken = { getById: () => { throw new Error('busy'); }, addModel: () => {} };
+    expect(upsertGrokModels(broken, ['grok-4'])).toEqual([]);
+    await expect(refreshGrokCatalogIfEmpty({ modelProviders: broken })).resolves.toEqual({ skipped: true });
+    expect(upsertGrokModels({ ...broken, getById: () => ({}), getModels: () => { throw new Error('busy'); } }, ['grok-4'])).toEqual([]);
+  });
+
+  it('swallows insert failures during session discovery', async () => {
+    const db = databaseManager.get();
+    db.exec("CREATE TEMP TRIGGER grok_discovery_fail BEFORE INSERT ON provider_models BEGIN SELECT RAISE(ABORT, 'injected failure'); END;");
+    try {
+      await expect(rememberGrokModels(['grok-new'])).resolves.toEqual([]);
+    } finally {
+      db.exec('DROP TRIGGER IF EXISTS grok_discovery_fail');
+    }
+  });
+
+  it('parses banner variants, JSON shapes, and deduplicates valid ids', () => {
+    expect(parseGrokModelsOutput('You are not authenticated.\nDefault model: grok-4.7\nAvailable models:\n * grok-4.7 (default)\n - grok-4.6\n - grok-4.7')).toEqual(['grok-4.7', 'grok-4.6']);
+    expect(parseGrokModelsOutput('You are logged in with grok.com.\nAvailable models:\n - grok-4 beta')).toEqual([]);
+    for (const key of ['models', 'availableModels', 'data']) expect(parseGrokModelsOutput(JSON.stringify({ [key]: ['grok-4', 'bad id', 'grok-4'] }))).toEqual(['grok-4']);
+    expect(parseGrokModelsOutput(JSON.stringify(['grok-4', '-bad', 'x'.repeat(82)]))).toEqual(['grok-4']);
+  });
+
   it('upserts only new ids onto the built-in provider', () => {
     const added = [];
     const providers = {
       getById: () => ({ id: XAI_PROVIDER_ID, models: [{ modelId: 'grok-build' }] }),
+      getModels: () => [{ modelId: 'grok-build' }],
       addModel: (_id, data) => added.push(data.modelId),
     };
     expect(upsertGrokModels(providers, ['grok-build', 'grok-4'])).toEqual(['grok-4']);
@@ -52,6 +94,32 @@ describe('grok model discovery', () => {
 });
 
 describe('grok model probe', () => {
+  it('caches a probe that reports only removed models using the injected clock', async () => {
+    _resetGrokDiscoveryCacheForTests();
+    const row = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4', displayName: 'grok-4' });
+    modelProviders.removeModel(row.id);
+    let probes = 0;
+    const spawnImpl = () => { probes += 1; return scriptedChild((child) => { child.stdout.emit('data', 'grok-4\n'); child.emit('exit', 0); }); };
+    await refreshGrokCatalogIfEmpty({ modelProviders, spawnImpl, now: 1000000 });
+    expect(await refreshGrokCatalogIfEmpty({ modelProviders, spawnImpl, now: 1059999 })).toEqual({ skipped: true, reason: 'cached-negative' });
+    expect(probes).toBe(1);
+    await refreshGrokCatalogIfEmpty({ modelProviders, spawnImpl, now: 1060000 });
+    expect(probes).toBe(2);
+    expect(modelProviders.getModelById(row.id).removedAt).toBeTypeOf('number');
+    _resetGrokDiscoveryCacheForTests();
+  });
+
+  it('fills an empty catalog and skips further probes while models are present', async () => {
+    _resetGrokDiscoveryCacheForTests();
+    let probes = 0;
+    const spawnImpl = () => { probes += 1; return scriptedChild((child) => { child.stdout.emit('data', 'grok-4.7\ngrok-4.6\n'); child.emit('exit', 0); }); };
+    await refreshGrokCatalogIfEmpty({ modelProviders, spawnImpl });
+    expect(modelProviders.getModels(XAI_PROVIDER_ID).map((model) => model.modelId)).toEqual(['grok-4.7', 'grok-4.6']);
+    expect(await refreshGrokCatalogIfEmpty({ modelProviders, spawnImpl })).toEqual({ skipped: true, reason: 'catalog-present' });
+    expect(probes).toBe(1);
+    _resetGrokDiscoveryCacheForTests();
+  });
+
   it('reads a successful grok models process', async () => {
     const result = await probeGrokModels({
       spawnImpl: () => scriptedChild((child) => {
@@ -101,6 +169,7 @@ describe('grok model probe', () => {
 
     const added = [];
     const empty = {
+      getModels: () => [],
       getById: () => ({ id: XAI_PROVIDER_ID, models: [] }),
       addModel: (_id, data) => added.push(data.modelId),
     };
