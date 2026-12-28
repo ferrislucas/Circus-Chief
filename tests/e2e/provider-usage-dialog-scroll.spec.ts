@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { cleanupCreatedResources, seedProject } from './helpers';
 
 /**
@@ -15,11 +15,11 @@ import { cleanupCreatedResources, seedProject } from './helpers';
  * scroll leakage: the dialog has no scroll containment of its own
  * (`overscroll-behavior` unset, no body scroll lock while it is open, backdrop
  * not scrollable), so once the dialog's internal scroll bottoms out the same
- * gesture chains into the document behind the dimmed backdrop. On touch
- * devices that body scroll pans the fixed-position modal off-screen (the close
- * button leaves the viewport with it), which is exactly the reported "unable
- * to scroll the modal back to the top to close it" experience. These tests pin
- * the containment contract that prevents it.
+ * gesture chains into the document behind the dimmed backdrop. The page jumps
+ * behind the open modal, which is the reported "unable to scroll the modal
+ * back to the top to close it" experience. A position:fixed dialog is not
+ * moved by document scroll. These tests pin the containment contract that
+ * prevents it.
  */
 
 const snapshots = Array.from({ length: 10 }, (_, i) =>
@@ -43,9 +43,9 @@ function allowanceSnapshot(providerId: string, providerName: string, lastUsedAt:
 }
 
 test.describe('Provider usage dialog scrolling on a small device', () => {
-  // The tests share the seeded projects that make the page behind the modal
-  // scrollable; cleanupCreatedResources is prefix-wide, so running them in
-  // parallel would let one test's cleanup delete the other's fixtures.
+  // Serial matches the sibling allowance spec. cleanupCreatedResources deletes
+  // only this worker's in-memory createdResources set, not every resource whose
+  // name shares a prefix (that sweep is cleanupAll / cleanupAllBroadly).
   test.describe.configure({ mode: 'serial' });
   // Small-device viewport (below the 480px bottom-sheet breakpoint).
   test.use({ viewport: { width: 390, height: 667 } });
@@ -65,9 +65,9 @@ test.describe('Provider usage dialog scrolling on a small device', () => {
     await cleanupCreatedResources();
   });
 
-  async function openUsageDialog(page: any) {
+  async function openUsageDialog(page: Page) {
     // The REST contract is the full ProviderAllowanceListResponse envelope.
-    await page.route('**/api/providers/allowances', (route: any) => route.fulfill({
+    await page.route('**/api/providers/allowances', (route: Route) => route.fulfill({
       json: { snapshots, activeProviderIds: [] },
     }));
     await page.goto('/');
@@ -98,7 +98,7 @@ test.describe('Provider usage dialog scrolling on a small device', () => {
     return dialog;
   }
 
-  async function wheelDialogToBottom(page: any, dialog: any) {
+  async function wheelDialogToBottom(page: Page, dialog: Locator) {
     const box = await dialog.boundingBox();
     expect(box).not.toBeNull();
     await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
@@ -126,8 +126,7 @@ test.describe('Provider usage dialog scrolling on a small device', () => {
 
     // Continuing the same downward gesture at the dialog's bottom edge must be
     // contained by the dialog. Today the gesture chains into the document and
-    // the dimmed page scrolls behind the modal — the leak that, on touch
-    // devices, pans the fixed modal off-screen and strands the close button.
+    // the page jumps behind the open modal.
     const docTopBefore = await page.evaluate(() => document.documentElement.scrollTop);
     for (let i = 0; i < 5; i++) {
       await page.mouse.wheel(0, 240);
@@ -163,5 +162,32 @@ test.describe('Provider usage dialog scrolling on a small device', () => {
     await expect(closeButton).toBeVisible();
     await closeButton.click();
     await expect(dialog).toBeHidden();
+  });
+
+  test('wheeling the dimmed backdrop must not scroll the page behind the dialog', async ({ page }) => {
+    const dialog = await openUsageDialog(page);
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    // Bottom sheet at 390×667 leaves a strip of dimmed backdrop above the dialog.
+    const x = box!.x + box!.width / 2;
+    const y = box!.y / 2;
+    expect(y, 'hit point must sit in the strip above the dialog').toBeLessThan(box!.y);
+
+    const topmostIsBackdrop = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      return el?.matches('.dialog-backdrop') ?? false;
+    }, { x, y });
+    expect(topmostIsBackdrop, 'wheel target must be .dialog-backdrop, not the dialog').toBe(true);
+
+    await page.mouse.move(x, y);
+    const docTopBefore = await page.evaluate(() => document.documentElement.scrollTop);
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.wheel(0, 240);
+    }
+    const docTopAfter = await page.evaluate(() => document.documentElement.scrollTop);
+    expect(docTopAfter, [
+      'wheeling the dimmed backdrop scrolled the page behind the dialog',
+      `(${docTopBefore} -> ${docTopAfter}); the backdrop must contain the gesture`,
+    ].join(' ')).toBe(docTopBefore);
   });
 });

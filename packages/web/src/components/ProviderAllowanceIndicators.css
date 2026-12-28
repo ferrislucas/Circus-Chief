@@ -79,8 +79,10 @@
   padding: 1rem;
   background: rgba(0, 0, 0, .42);
   /* Gestures on the dimmed area outside the dialog must not scroll the page
-     behind the modal — on touch devices that body scroll pans the fixed
-     dialog off-screen and strands its close button. */
+     behind the open modal. overflow: hidden makes this a scroll container so
+     overscroll-behavior: contain applies; without it, contain is a no-op and
+     the page jumps behind the dialog. */
+  overflow: hidden;
   overscroll-behavior: contain;
 }
 
