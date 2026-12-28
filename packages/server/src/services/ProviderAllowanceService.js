@@ -52,6 +52,10 @@ export class ProviderAllowanceService {
    */
   getSnapshot(providerId) {
     const snapshot = this.snapshots.get(providerId) ?? null;
+    if (snapshot?.source === 'observed-header') {
+      const provider = this.#enabledProviders().find(candidate => candidate.id === providerId);
+      return provider ? this.#unknownSnapshot(provider) : null;
+    }
     return snapshot === null ? null : { ...snapshot, allowances: [...snapshot.allowances] };
   }
 
@@ -107,6 +111,7 @@ export class ProviderAllowanceService {
 
   #normalizeSnapshot(snapshot, provider, lastUsedAt = {}) {
     if (!snapshot || typeof snapshot !== 'object') return this.#unknownSnapshot(provider, lastUsedAt);
+    if (snapshot.source === 'observed-header') return this.#unknownSnapshot(provider, lastUsedAt);
 
     const allowances = Array.isArray(snapshot.allowances)
       ? snapshot.allowances.map(normalizeAllowance).filter(Boolean)
@@ -221,7 +226,7 @@ function isUnit(value) {
 }
 
 function isSource(value) {
-  return ['provider', 'observed-header', 'configured'].includes(value);
+  return ['provider', 'configured'].includes(value);
 }
 
 // Staleness is a freshness overlay: the flag marks last-known data as out

@@ -86,12 +86,7 @@ describe('sessionManager branched conversations', () => {
       const firstUserMessage = convMessages.find(m => m.role === 'user');
 
       // Create a branched conversation using the branch() method
-      const branchedConv = conversations.branch(
-        originalConversation.id,
-        firstUserMessage.id,
-        'Branched Conversation',
-        'Branching from here'
-      );
+      const branchedConv = conversations.branch(originalConversation.id, firstUserMessage.id, { name: 'Branched Conversation', initialPrompt: 'Branching from here' });
 
       // Verify the branched conversation has parent but no claudeSessionId
       expect(branchedConv.parentConversationId).toBe(originalConversation.id);
@@ -141,12 +136,7 @@ describe('sessionManager branched conversations', () => {
       const secondUserMessage = convMessages.find(m => m.role === 'user' && m.content === 'follow-up message');
 
       // Create branched conversation
-      const branchedConv = conversations.branch(
-        originalConversation.id,
-        secondUserMessage.id,
-        'Branch',
-        'New branch message'
-      );
+      const branchedConv = conversations.branch(originalConversation.id, secondUserMessage.id, { name: 'Branch', initialPrompt: 'New branch message' });
 
       // Get the new message from the branched conversation
       const branchedMessages = messages.getByConversationId(branchedConv.id);
@@ -175,12 +165,7 @@ describe('sessionManager branched conversations', () => {
       const convMessages = messages.getByConversationId(originalConversation.id);
       const firstUserMessage = convMessages.find(m => m.role === 'user');
 
-      const branchedConv = conversations.branch(
-        originalConversation.id,
-        firstUserMessage.id,
-        'Branch',
-        'Branch message'
-      );
+      const branchedConv = conversations.branch(originalConversation.id, firstUserMessage.id, { name: 'Branch', initialPrompt: 'Branch message' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user');
@@ -204,12 +189,7 @@ describe('sessionManager branched conversations', () => {
       const convMessages = messages.getByConversationId(originalConversation.id);
       const secondUserMessage = convMessages.find(m => m.role === 'user' && m.content === 'follow-up message');
 
-      const branchedConv = conversations.branch(
-        originalConversation.id,
-        secondUserMessage.id,
-        'Branch',
-        'Branch message'
-      );
+      const branchedConv = conversations.branch(originalConversation.id, secondUserMessage.id, { name: 'Branch', initialPrompt: 'Branch message' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user');
@@ -276,12 +256,7 @@ describe('sessionManager branched conversations', () => {
       const secondUserMessage = convMessages.find(m => m.role === 'user' && m.content === 'follow-up message');
 
       // Create branched conversation
-      const branchedConv = conversations.branch(
-        conv.id,
-        secondUserMessage.id,
-        'Branch',
-        'Branch message'
-      );
+      const branchedConv = conversations.branch(conv.id, secondUserMessage.id, { name: 'Branch', initialPrompt: 'Branch message' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user' && m.content === 'Branch message');
@@ -324,12 +299,7 @@ describe('sessionManager branched conversations', () => {
       const convMessages = messages.getByConversationId(conv.id);
       const secondMessage = convMessages.find(m => m.role === 'user' && m.content === 'Second message');
 
-      const branchedConv = conversations.branch(
-        conv.id,
-        secondMessage.id,
-        'Branch',
-        'Short branch'
-      );
+      const branchedConv = conversations.branch(conv.id, secondMessage.id, { name: 'Branch', initialPrompt: 'Short branch' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user' && m.content === 'Short branch');
@@ -404,12 +374,7 @@ describe('sessionManager branched conversations', () => {
       const userMessage = convMessages.find(m => m.role === 'user');
 
       // Create branched conversation from the first message (no history before it)
-      const branchedConv = conversations.branch(
-        originalConv.id,
-        userMessage.id,
-        'Branch',
-        'First message in branch'
-      );
+      const branchedConv = conversations.branch(originalConv.id, userMessage.id, { name: 'Branch', initialPrompt: 'First message in branch' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user');
@@ -442,12 +407,7 @@ describe('sessionManager branched conversations', () => {
       const convMessages = messages.getByConversationId(originalConv.id);
       const userMessage = convMessages.find(m => m.role === 'user');
 
-      const branchedConv = conversations.branch(
-        originalConv.id,
-        userMessage.id,
-        'Branch',
-        'Branch message'
-      );
+      const branchedConv = conversations.branch(originalConv.id, userMessage.id, { name: 'Branch', initialPrompt: 'Branch message' });
 
       const branchedMessages = messages.getByConversationId(branchedConv.id);
       const branchMessage = branchedMessages.find(m => m.role === 'user');

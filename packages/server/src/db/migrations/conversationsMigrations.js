@@ -44,6 +44,14 @@ function migrateExistingSessionsToConversations(db) {
 
 /** @type {Array<{name: string, up: (db: import('better-sqlite3').Database) => void}>} */
 export const conversationsMigrations = [
+  {
+    name: 'conversation-fork-runtime-metadata',
+    up(db) {
+      addColumnIfMissing(db, 'conversation_messages', 'agent_message_id', 'TEXT');
+      addColumnIfMissing(db, TABLE_CONVERSATIONS, 'fork_mode', 'TEXT');
+      addColumnIfMissing(db, TABLE_CONVERSATIONS, 'fork_mode_reason', 'TEXT');
+    },
+  },
   // --- Session summaries PR columns ---
   {
     name: 'session_summaries-add-pr_merged',

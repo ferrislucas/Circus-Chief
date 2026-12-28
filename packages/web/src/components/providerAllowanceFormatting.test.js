@@ -19,7 +19,7 @@ describe('provider allowance formatting', () => {
 
   it('maps provenance and expresses timestamps relative to the supplied clock', () => {
     vi.setSystemTime(new Date('2026-01-02T10:00:00Z'));
-    expect(sourceLabel('observed-header')).toBe('Observed from provider response headers');
+    expect(sourceLabel('observed-header')).toBe('Usage data source unavailable');
     expect(formatRelativeTime('2026-01-02T12:00:00Z')).toBe('in 2 hours');
     expect(formatRelativeTime('2026-01-02T09:30:00Z')).toBe('30 minutes ago');
   });

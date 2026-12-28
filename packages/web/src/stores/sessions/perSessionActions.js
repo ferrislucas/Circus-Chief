@@ -1,4 +1,5 @@
 import { api } from '../../composables/useApi.js';
+import { reconcileWorkLogs } from './reconcileWorkLogs.js';
 
 /**
  * TTL, in milliseconds, after which a `recentSends[sessionId]` marker is
@@ -38,30 +39,39 @@ export const perSessionActions = {
   async fetchMessages(sessionId, showLoading = true, conversationId = null) {
     if (this._isStaleSession(sessionId)) return;
 
-    if (showLoading) this.loading = true;
+    const generation = this.historyGeneration;
+    const cid = conversationId || this.activeConversationId;
+    const initialActiveId = this.activeConversationId;
+    const ownsRequest = () => !this._isStaleSession(sessionId) && this.historyGeneration === generation && this.activeConversationId === initialActiveId;
+    const loadingOwner = showLoading ? ++this.historyLoadingOwner : null;
+    if (showLoading) { this.historyLoadingActive = true; this.loading = true; }
     this.error = null;
     try {
-      const cid = conversationId || this.activeConversationId;
       const fetchedMessages = cid
         ? await api.getConversationMessages(sessionId, cid)
         : await api.getSessionMessages(sessionId);
 
-      if (this._isStaleSession(sessionId)) return;
-
-      const fetchedIds = new Set(fetchedMessages.map(m => m.id));
-      const newMessages = this.messages.filter(m => m.sessionId === sessionId && !fetchedIds.has(m.id));
-      if (newMessages.length > 0) {
-        this.messages = [...fetchedMessages, ...newMessages];
-      } else {
-        this.messages = fetchedMessages;
-      }
+      if (!ownsRequest()) return;
+      this._mergeSessionMessages(sessionId, fetchedMessages);
     } catch (err) {
-      if (this._isActiveSession(sessionId)) {
+      if (ownsRequest() && this._isActiveSession(sessionId)) {
         this.error = err.message;
       }
     } finally {
-      if (showLoading) this.loading = false;
+      if (showLoading && this.historyLoadingOwner === loadingOwner) {
+        this.historyLoadingActive = false;
+        this.loading = false;
+      }
     }
+  },
+
+  // Replace the message list with the fetched snapshot, retaining any
+  // in-memory messages for this session that the snapshot does not contain
+  // (live WS updates not yet durable).
+  _mergeSessionMessages(sessionId, fetchedMessages) {
+    const fetchedIds = new Set(fetchedMessages.map(m => m.id));
+    const newMessages = this.messages.filter(m => m.sessionId === sessionId && !fetchedIds.has(m.id));
+    this.messages = newMessages.length > 0 ? [...fetchedMessages, ...newMessages] : fetchedMessages;
   },
 
   addMessage(message) {
@@ -97,21 +107,18 @@ export const perSessionActions = {
 
   async fetchWorkLogs(sessionId) {
     if (this._isStaleSession(sessionId)) return;
+    const generation = this.historyGeneration;
+    const conversationId = this.activeConversationId;
+    const previousLogs = this.workLogs;
+    const ownsRequest = () => !this._isStaleSession(sessionId) && this.historyGeneration === generation && this.activeConversationId === conversationId;
     this.error = null;
     try {
       const grouped = await api.getSessionWorkLogs(sessionId);
-      if (this._isStaleSession(sessionId)) return;
+      if (!ownsRequest()) return;
 
-      const fetchedLogIds = new Set();
-      for (const messageId of Object.keys(grouped)) {
-        for (const log of grouped[messageId] || []) fetchedLogIds.add(log.id);
-      }
-      const existingUnassociated = this.workLogs['_unassociated'] || [];
-      const newUnassociatedLogs = existingUnassociated.filter(log => !fetchedLogIds.has(log.id));
-      const fetchedUnassociated = grouped['_unassociated'] || [];
-      this.workLogs = { ...grouped, '_unassociated': [...fetchedUnassociated, ...newUnassociatedLogs] };
+      this.workLogs = reconcileWorkLogs(grouped, previousLogs, this.workLogs);
     } catch (err) {
-      if (this._isActiveSession(sessionId)) {
+      if (ownsRequest() && this._isActiveSession(sessionId)) {
         this.error = err.message;
       }
     }

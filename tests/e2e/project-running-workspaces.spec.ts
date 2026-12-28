@@ -1,7 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
   cleanupAll,
-  getProjects,
   seedProject,
   seedSession,
   seedChildSession,
@@ -15,7 +14,7 @@ import {
  *
  * These run against a real Express server, real SQLite DB, and real WebSocket
  * (started by pw.sh on an isolated port). Seeding and status changes go through
- * the real REST API; nothing is stubbed and no network is intercepted.
+ * the real REST API. The filtered-empty test isolates its project list response.
  *
  * Live-update assertions account for the composable's debounce (~1s) by
  * polling with generous timeouts — never a fixed wait shorter than the debounce.
@@ -107,22 +106,6 @@ async function expectPillCountMatchesFilteredList(page: Page, status: string) {
       { timeout: LIVE_TIMEOUT },
     )
     .toBe(true);
-}
-
-/** Global status facets, derived from the API the same way the store does. */
-async function getStatusFacets(): Promise<{ running: number; waiting: number; idle: number }> {
-  const projects = await getProjects();
-  let running = 0;
-  let waiting = 0;
-  let idle = 0;
-  for (const p of projects) {
-    const isRunning = (p.runningSessionCount ?? 0) > 0;
-    const isWaiting = (p.waitingSessionCount ?? 0) > 0;
-    running += p.runningSessionCount ?? 0;
-    if (isWaiting) waiting += 1;
-    if (!isRunning && !isWaiting) idle += 1;
-  }
-  return { running, waiting, idle };
 }
 
 test.describe('Project list embedded session cards', () => {
@@ -401,16 +384,14 @@ test.describe('Project list embedded session cards', () => {
     const stopped = await seedSession(idleProject.id, { prompt: 'stopped', name: 'stopped', startImmediately: false });
     await updateSessionStatus(stopped.id, 'stopped');
 
-    // This assertion needs the *global* running filter to have zero matches.
-    // Unlike the delta-based badge-count tests above, "empty" has no useful
-    // delta to assert against — so if another parallel worker happens to
-    // have a running project at this exact moment (plenty of unrelated spec
-    // files legitimately hold one for the duration of their own
-    // assertions), skip rather than fail on noise outside this feature.
-    // The underlying wiring (filteredProjects → empty state, not onboarding)
-    // is also covered deterministically by ProjectListView.test.js.
-    const facets = await getStatusFacets();
-    test.skip(facets.running > 0, 'another parallel worker currently has a running project');
+    // Other workers can add running projects even after a snapshot check.
+    // Keep the real response for this project's data while isolating the list
+    // from those unrelated projects on every refresh.
+    await page.route('**/api/projects', async (route) => {
+      const response = await route.fetch();
+      const projects = await response.json();
+      await route.fulfill({ response, json: projects.filter((project: { id: string }) => project.id === idleProject.id) });
+    });
 
     await page.goto('/');
     await filterPill(page, 'running').click();

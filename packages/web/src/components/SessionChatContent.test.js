@@ -44,6 +44,7 @@ const mockUiStore = {
 };
 
 const tierDegradedHandlers = [];
+const contextReplayHandlers = [];
 
 vi.mock('../stores/sessions.js', () => ({
   useSessionsStore: () => mockSessionsStore,
@@ -95,10 +96,15 @@ vi.mock('../composables/useSessionSubscription.js', () => ({
     onPartial: vi.fn(() => vi.fn()),
     onSessionUpdate: vi.fn(() => vi.fn()),
     onConversationCreated: vi.fn(() => vi.fn()),
+    onConversationDeleted: vi.fn(() => vi.fn()),
     onConversationUpdated: vi.fn(() => vi.fn()),
     onTierFailover: vi.fn(() => vi.fn()),
     onTierDegraded: vi.fn((cb) => {
       tierDegradedHandlers.push(cb);
+      return vi.fn();
+    }),
+    onContextReplay: vi.fn((cb) => {
+      contextReplayHandlers.push(cb);
       return vi.fn();
     }),
     onPrompt: vi.fn(() => vi.fn()),
@@ -231,6 +237,38 @@ describe('SessionChatContent', () => {
 
     expect(mockUiStore.info).toHaveBeenCalledWith(
       expect.stringContaining('"Gold"')
+    );
+  });
+
+  it('toasts when a Codex turn degrades to conversation transcript replay', async () => {
+    contextReplayHandlers.length = 0;
+    mockUiStore.info.mockClear();
+    mountContent();
+    await flushPromises();
+
+    expect(contextReplayHandlers.length).toBeGreaterThan(0);
+    contextReplayHandlers.at(-1)({
+      sessionId: 'sess-root',
+      conversationId: 'conv-1',
+      reason: 'resume_miss',
+      message: "The agent's thread couldn't be restored — this turn continued from the conversation transcript.",
+    });
+
+    expect(mockUiStore.info).toHaveBeenCalledWith(
+      "The agent's thread couldn't be restored — this turn continued from the conversation transcript.",
+    );
+  });
+
+  it('falls back to the standard replay notice when the payload has no message', async () => {
+    contextReplayHandlers.length = 0;
+    mockUiStore.info.mockClear();
+    mountContent();
+    await flushPromises();
+
+    contextReplayHandlers.at(-1)({ sessionId: 'sess-root', reason: 'resume_miss' });
+
+    expect(mockUiStore.info).toHaveBeenCalledWith(
+      expect.stringContaining("thread couldn't be restored"),
     );
   });
 

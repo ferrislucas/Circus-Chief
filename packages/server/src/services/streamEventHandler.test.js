@@ -2595,6 +2595,18 @@ describe('streamEventHandler', () => {
       activeSessions.set('sess-1', { controller: { signal: { aborted: false } } });
     });
 
+    it('persists the assistant runtime message UUID', async () => {
+      messages.create.mockReturnValue({ id: 'msg-uuid', content: 'Hello' });
+      conversations.getActiveBySessionId.mockReturnValue({ id: 'conv-1' });
+      workLogs.associatePendingLogs.mockReturnValue(0);
+      await handleStreamEvent('sess-1', {
+        type: 'assistant', uuid: 'runtime-uuid',
+        message: { content: [{ type: 'text', text: 'Hello' }] },
+      });
+      expect(messages.create).toHaveBeenCalledWith('sess-1', 'assistant', 'Hello',
+        expect.objectContaining({ agentMessageId: 'runtime-uuid' }));
+    });
+
     it('calls sessions.touch when assistant event with text content is processed', async () => {
       const mockMessage = { id: 'msg-1', content: 'Response' };
       messages.create.mockReturnValue(mockMessage);

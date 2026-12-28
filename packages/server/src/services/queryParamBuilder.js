@@ -66,10 +66,38 @@ function buildClaudeCodeQueryParams({
 }
 
 /**
+ * Compose the compact per-turn instruction set a native Codex resume
+ * receives: the plan-mode prompt in plan mode plus the project's custom
+ * system prompt, falling back to the shared default prompt. Deliberately
+ * NOT the full preamble — a resumed turn appends its stdin to Codex's own
+ * persistent thread, so repeating the entire generated boilerplate (canvas,
+ * session, command-button and Kanban API docs, attachments inventory) on
+ * every follow-up would consume context and reach compaction sooner (FR-27).
+ *
+ * @param {Object} session - Session object from DB
+ * @param {string|null} systemPrompt - Custom system prompt from project settings
+ * @returns {string}
+ */
+function buildCodexResumeInstructions(session, systemPrompt) {
+  return [
+    session?.mode === 'plan' ? PLAN_MODE_PROMPT : '',
+    systemPrompt || DEFAULT_SYSTEM_PROMPT,
+  ].filter(Boolean).join('\n\n');
+}
+
+/**
  * Build query parameters for the Codex adapter.
  *
- * Forwards the current CLI configuration and any eligible native thread handle.
- * Claude-specific options are not passed to the Codex adapter.
+ * Two prompt modes (FR-24/FR-27): the full generated preamble in
+ * `options.systemPrompt` is built on every call — it opens a fresh thread
+ * and is what the replay retry must receive. When `resumeSessionId` is set
+ * (a native continuation on Codex's own persistent thread), the compact
+ * `options.resumeInstructions` — plan prompt + project custom prompt, else
+ * the default prompt — is what the resumed turn gets written to stdin
+ * instead, so the thread never accumulates repeated boilerplate.
+ *
+ * Codex does not need Claude-specific options such as permissionMode,
+ * settingSources, includePartialMessages, or spawnClaudeCodeProcess.
  *
  * @returns {Object}
  */
@@ -97,8 +125,12 @@ function buildCodexQueryParams({
       effortLevel: session?.effortLevel ?? null,
       systemPrompt: buildSystemPromptConfig(sessionId, session.projectId, systemPrompt, session.mode),
       sandboxMode: getSandboxModeForSession(session?.mode),
-      ...(resumeSessionId && { resumeInstructions: [session?.mode === 'plan' ? PLAN_MODE_PROMPT : '', systemPrompt || DEFAULT_SYSTEM_PROMPT].filter(Boolean).join('\n\n') }),
-      ...(resumeSessionId && { resume: resumeSessionId }),
+      ...(resumeSessionId
+        ? {
+            resume: resumeSessionId,
+            resumeInstructions: buildCodexResumeInstructions(session, systemPrompt),
+          }
+        : {}),
       ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
     },
   };

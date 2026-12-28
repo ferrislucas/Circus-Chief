@@ -1770,7 +1770,10 @@ function consumeQueuedEntriesAsNoop(db, laneId) {
 
 export function updateLaneWithAutomationToggle(laneId, updateData, options = {}) {
   const { finalizeMutation } = options;
-  return databaseManager.transaction(() => {
+  // Acquire the write lock before reading the lane. A deferred transaction
+  // can otherwise fail to upgrade its WAL snapshot when another connection
+  // writes between the read and update.
+  return databaseManager.immediateTransaction(() => {
     const db = databaseManager.get();
     const before = kanbanLanes.getById(laneId);
     const updated = kanbanLanes.update(laneId, updateData);

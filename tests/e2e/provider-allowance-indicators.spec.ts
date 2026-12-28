@@ -10,10 +10,10 @@ const snapshots = [
   allowanceSnapshot('delta', 'Delta', 'exhausted', 0, null),
 ];
 const LIVE_SERVER_TESTS = new Set([
-  'renders an adapter-observed OpenAI allowance update without source metadata',
   'renders a Claude rate-limit allowance update without source metadata',
   'orders the dialog most-recently-used and moves a provider to top without reload',
   'reclaims the top provider after same-status activity without reload',
+  'never surfaces retired response-header observations on the live server',
 ]);
 
 function allowanceSnapshot(providerId: string, providerName: string, status: string, percent: number, lastUsedAt: number | null) {
@@ -30,6 +30,38 @@ function allowanceSnapshot(providerId: string, providerName: string, status: str
     lastUsedAt,
     unavailableReason: null,
   };
+}
+
+// AC-21 scenario-owned fixtures: one ChatGPT-plan OpenAI provider whose
+// supported source (rollout watcher / app-server meter) observed 75%
+// remaining, and one OpenAI-compatible API-key provider whose allowance is
+// honestly unknown (source null, no allowances).
+const SCENARIO_CHATGPT_SNAPSHOT = allowanceSnapshot('scenario-chatgpt-plan', 'Scenario ChatGPT Plan', 'warning', 75, 1_799_999_000_100);
+const SCENARIO_API_KEY_SNAPSHOT = {
+  providerId: 'scenario-api-key',
+  providerName: 'Scenario API Key',
+  providerKind: 'openai',
+  status: 'unknown',
+  allowances: [],
+  source: null,
+  updatedAt: null,
+  staleAt: null,
+  lastUsedAt: 1_799_999_000_200,
+  unavailableReason: 'No verified provider allowance data is available.',
+};
+
+function scenarioAllowanceEnvelope() {
+  return {
+    snapshots: [SCENARIO_CHATGPT_SNAPSHOT, SCENARIO_API_KEY_SNAPSHOT],
+    activeProviderIds: [],
+  };
+}
+
+/** Install a scenario-owned snapshot envelope, overriding the shared beforeEach route. */
+async function useScenarioAllowances(page: import('@playwright/test').Page) {
+  await page.route('**/api/providers/allowances', (route) => route.fulfill({
+    json: scenarioAllowanceEnvelope(),
+  }));
 }
 
 test.describe('Provider allowance indicators', () => {
@@ -96,55 +128,59 @@ test.describe('Provider allowance indicators', () => {
     }
   });
 
-  test('renders an adapter-observed OpenAI allowance update without source metadata', async ({ page }) => {
-    const project = await seedProject('Allowance adapter E2E', process.cwd());
-    const provider = await getProvider('openai-default');
-    const receivedFrames: string[] = [];
-    page.on('websocket', (socket) => socket.on('framereceived', (frame) => receivedFrames.push(frame.payload)));
-
+  test('renders a supported-source OpenAI allowance scoped to its provider card', async ({ page }) => {
+    await useScenarioAllowances(page);
     await page.goto('/');
-    // The adapter can finish before the browser's WebSocket handshake under
-    // load. Wait for the mounted app and its connection before emitting the
-    // update whose live delivery this test verifies.
-    await expect(page.getByTestId('provider-allowance-indicators')).toBeVisible();
-    await expect(page.getByTestId('connection-status-dot')).toHaveCount(0);
-    const session = await seedSession(project.id, {
-      prompt: 'Return a brief allowance fixture response.',
-      model: 'gpt-5.6-sol', providerId: provider.id, startImmediately: true,
-    });
-    await waitForStatus(session.id, 'waiting');
-
-    await page.setViewportSize({ width: 375, height: 720 });
-
-    // Wait for THIS provider's update: the trigger summarizes the worst
-    // provider across every provider on the shared test server, so under a
-    // fully parallel run a concurrent spec's session can own the worst slot
-    // (and any provider's frame satisfies an unscoped poll). Scoping the
-    // frame wait to our provider id keeps the assertions below deterministic.
-    await expect.poll(() => receivedFrames.some((frame) =>
-      frame.includes('provider:allowance_updated') && frame.includes(provider.id),
-    )).toBe(true);
 
     const indicators = page.getByTestId('provider-allowance-indicators');
-    // Presence only: the exact worst-provider value is nondeterministic
-    // under parallel load. Worst-provider rendering is pinned by the
-    // static-fixture tests above; the live behavior under test here is that
-    // our provider's adapter-observed update renders without a reload and
-    // without leaking source metadata.
-    await expect(indicators.getByTestId('provider-allowance-trigger'))
-      .toHaveAccessibleName(/Provider usage:/);
-    await indicators.getByRole('button', { name: /Provider usage/ }).click();
-    const detailTexts = await page.getByRole('dialog').locator('.provider-detail').allTextContents();
-    expect(detailTexts.some((text) => text.includes(provider.name))).toBe(true);
-    await expect(page.getByRole('dialog')).toContainText('75%');
+    await indicators.getByTestId('provider-allowance-trigger').click();
+    const dialog = page.getByRole('dialog');
 
+    const planCard = dialog.locator('article.provider-detail', { hasText: 'Scenario ChatGPT Plan' });
+    await expect(planCard).toContainText('75%');
+
+    // Scope: the percentage belongs to THIS provider's card — no other card
+    // may satisfy (or be satisfied by) an unscoped dialog-wide match.
+    const detailTexts = await dialog.locator('.provider-detail').allTextContents();
+    const cardsWith75 = detailTexts.filter((text) => text.includes('75%'));
+    expect(cardsWith75).toHaveLength(1);
+    expect(cardsWith75[0]).toContain('Scenario ChatGPT Plan');
+
+    // No credential or retired-source metadata ever reaches the dialog.
+    const dialogText = detailTexts.join('\n');
+    expect(dialogText).not.toContain('authorization');
+    expect(dialogText).not.toContain('observed-header');
+    expect(dialogText).not.toContain('Bearer');
+  });
+
+  test('shows no allowance data for an API-key OpenAI-compatible provider', async ({ page }) => {
+    await useScenarioAllowances(page);
+    await page.goto('/');
+
+    const indicators = page.getByTestId('provider-allowance-indicators');
+    await indicators.getByTestId('provider-allowance-trigger').click();
+    const dialog = page.getByRole('dialog');
+
+    const apiKeyCard = dialog.locator('article.provider-detail', { hasText: 'Scenario API Key' });
+    await expect(apiKeyCard).toContainText('No verified provider allowance data is available.');
+    // Unknown providers render the honest unknown state: no percentage and
+    // no source attribution.
+    const cardText = await apiKeyCard.textContent();
+    expect(cardText).not.toMatch(/\d+%/);
+    expect(cardText).not.toContain('Source: Provider');
+  });
+
+  test('never surfaces retired response-header observations on the live server', async ({ page }) => {
+    // AC-21 leg 3, live: the real server must never emit a retired
+    // observed-header snapshot through the supported REST surface.
     const response = await fetch(`${API_URL}/api/providers/allowances`);
-    const responseText = await response.text();
     await expect(response.ok).toBe(true);
-    expect(responseText).not.toContain('authorization');
-    expect(responseText).not.toContain('req_sanitized');
-    expect(receivedFrames.join('\n')).not.toContain('authorization');
-    expect(receivedFrames.join('\n')).not.toContain('req_sanitized');
+    const body = await response.text();
+    expect(body).not.toContain('observed-header');
+    const parsed = JSON.parse(body);
+    for (const snapshot of parsed.snapshots ?? []) {
+      expect(snapshot.source).not.toBe('observed-header');
+    }
   });
 
   test('renders a Claude rate-limit allowance update without source metadata', async ({ page }) => {

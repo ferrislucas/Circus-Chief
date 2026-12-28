@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ConversationRepository } from './ConversationRepository.js';
 import { MessageRepository } from './MessageRepository.js';
 import { ProjectRepository } from './ProjectRepository.js';
@@ -25,6 +29,56 @@ describe('ConversationRepository', () => {
     sessionId = id;
   });
 
+  it('reserves the WAL write lock before reading branch data', async () => {
+    const source = repo.create(sessionId, 'Source');
+    const reply = messageRepo.create(sessionId, 'assistant', 'Reply', { conversationId: source.id });
+    const dir = mkdtempSync(join(tmpdir(), 'conversation-wal-'));
+    const path = join(dir, 'test.db');
+    await databaseManager.get().backup(path);
+    const first = new Database(path);
+    const second = new Database(path);
+    try {
+      first.pragma('journal_mode = WAL');
+      second.pragma('busy_timeout = 1');
+      const isolated = new ConversationRepository();
+      Object.defineProperty(isolated, 'db', { value: first });
+      const originalGet = isolated.getById.bind(isolated);
+      let attempted = false;
+      isolated.getById = id => {
+        const result = originalGet(id);
+        if (!attempted) {
+          attempted = true;
+          expect(() => second.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Concurrent', first.prepare('SELECT project_id FROM sessions WHERE id = ?').get(sessionId).project_id))
+            .toThrow(/locked/);
+        }
+        return result;
+      };
+      const child = isolated.branch(source.id, reply.id);
+      expect(child.isActive).toBe(true);
+      expect(first.prepare('SELECT count(*) AS n FROM conversations WHERE session_id = ? AND is_active = 1').get(sessionId).n).toBe(1);
+    } finally {
+      first.close();
+      second.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back the entire branch if message copying fails', () => {
+    const source = repo.create(sessionId, 'Source');
+    const reply = messageRepo.create(sessionId, 'assistant', 'Reply', { conversationId: source.id });
+    const db = databaseManager.get();
+    db.exec(`CREATE TEMP TRIGGER fail_branch_copy BEFORE INSERT ON conversation_messages
+      WHEN NEW.conversation_id != '${source.id}' BEGIN SELECT RAISE(ABORT, 'copy failed'); END`);
+    try {
+      expect(() => repo.branch(source.id, reply.id)).toThrow('copy failed');
+      expect(repo.getBySessionId(sessionId).map(c => c.id)).toEqual([source.id]);
+      expect(repo.getById(source.id).isActive).toBe(true);
+      expect(messageRepo.getByConversationId(source.id).map(m => m.id)).toEqual([reply.id]);
+    } finally {
+      db.exec('DROP TRIGGER fail_branch_copy');
+    }
+  });
+
   describe('constructor', () => {
     it('creates repository instance', () => {
       expect(repo).toBeInstanceOf(ConversationRepository);
@@ -33,6 +87,16 @@ describe('ConversationRepository', () => {
   });
 
   describe('create', () => {
+    it('records replay metadata and does not fabricate runtime IDs on a fork', () => {
+      const source = repo.create(sessionId, 'Source');
+      const reply = messageRepo.create(sessionId, 'assistant', 'Reply', { conversationId: source.id, agentMessageId: 'runtime-id' });
+      expect(reply.agentMessageId).toBe('runtime-id');
+      expect(source.forkMode).toBeNull();
+      const fork = repo.branch(source.id, reply.id);
+      expect(fork.forkMode).toBe('replay');
+      expect(fork.forkModeReason).toBeTruthy();
+      expect(messageRepo.getByConversationId(fork.id)[0].agentMessageId).toBeNull();
+    });
     it('creates a conversation with name', () => {
       const conv = repo.create(sessionId, 'Test Conversation');
 
@@ -537,33 +601,42 @@ describe('ConversationRepository', () => {
       msg3 = messageRepo.getById(msg3.id);
     });
 
+    it('copies through the selected message in insertion order when timestamps tie', () => {
+      const db = databaseManager.get();
+      db.prepare('UPDATE conversation_messages SET timestamp = ? WHERE conversation_id = ?').run(msg1.timestamp, conv.id);
+      const branch = repo.branch(conv.id, msg2.id);
+      const copied = messageRepo.getByConversationId(branch.id);
+      expect(copied.map(m => m.content)).toEqual(['First user message', 'First assistant response']);
+      expect(copied.map(m => m.id)).not.toContain(msg1.id);
+    });
+
     it('throws error when prompt is not provided', () => {
-      expect(() => repo.branch(conv.id, msg3.id, null, null))
+      expect(() => repo.branch(conv.id, msg3.id, { initialPrompt: null }))
         .toThrow('A prompt is required when branching');
     });
 
     it('throws error when prompt is empty string', () => {
-      expect(() => repo.branch(conv.id, msg3.id, null, ''))
+      expect(() => repo.branch(conv.id, msg3.id, { initialPrompt: '' }))
         .toThrow('A prompt is required when branching');
     });
 
     it('throws error when prompt is only whitespace', () => {
-      expect(() => repo.branch(conv.id, msg3.id, null, '   '))
+      expect(() => repo.branch(conv.id, msg3.id, { initialPrompt: '   ' }))
         .toThrow('A prompt is required when branching');
     });
 
     it('throws error for non-existent conversation', () => {
-      expect(() => repo.branch('non-existent', msg3.id, null, 'New prompt'))
+      expect(() => repo.branch('non-existent', msg3.id, { initialPrompt: 'New prompt' }))
         .toThrow('Source conversation not found');
     });
 
     it('throws error for non-existent message', () => {
-      expect(() => repo.branch(conv.id, 'non-existent', null, 'New prompt'))
+      expect(() => repo.branch(conv.id, 'non-existent', { initialPrompt: 'New prompt' }))
         .toThrow('Branch point message not found in conversation');
     });
 
     it('creates a new conversation with parent reference', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, 'My new prompt');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: 'My new prompt' });
 
       expect(branch.id).toBeDefined();
       expect(branch.id).not.toBe(conv.id);
@@ -573,20 +646,20 @@ describe('ConversationRepository', () => {
     });
 
     it('auto-generates name from prompt when name not provided', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, 'Help me refactor this function');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: 'Help me refactor this function' });
 
       expect(branch.name).toBe('Help me refactor this function');
     });
 
     it('truncates long prompts for auto-generated name', () => {
       const longPrompt = 'This is a very long prompt that exceeds forty characters in length';
-      const branch = repo.branch(conv.id, msg3.id, null, longPrompt);
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: longPrompt });
 
       expect(branch.name).toBe('This is a very long prompt that exceeds ...');
     });
 
     it('does not include original branch point message in new conversation', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, 'New approach');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: 'New approach' });
 
       const branchMessages = messageRepo.getByConversationId(branch.id);
 
@@ -604,20 +677,20 @@ describe('ConversationRepository', () => {
     });
 
     it('deactivates original conversation when branch is created', () => {
-      repo.branch(conv.id, msg3.id, null, 'New prompt');
+      repo.branch(conv.id, msg3.id, { initialPrompt: 'New prompt' });
 
       const original = repo.getById(conv.id);
       expect(original.isActive).toBe(false);
     });
 
     it('sets new branch as active', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, 'New prompt');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: 'New prompt' });
 
       expect(branch.isActive).toBe(true);
     });
 
     it('preserves message order in branch', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, 'New prompt');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: 'New prompt' });
 
       const branchMessages = messageRepo.getByConversationId(branch.id);
 
@@ -629,7 +702,7 @@ describe('ConversationRepository', () => {
 
     it('can branch from first user message', () => {
       // Branch from the very first message - should copy nothing, just add new prompt
-      const branch = repo.branch(conv.id, msg1.id, null, 'Start over completely');
+      const branch = repo.branch(conv.id, msg1.id, { initialPrompt: 'Start over completely' });
 
       const branchMessages = messageRepo.getByConversationId(branch.id);
 
@@ -640,7 +713,7 @@ describe('ConversationRepository', () => {
     });
 
     it('trims whitespace from prompt', () => {
-      const branch = repo.branch(conv.id, msg3.id, null, '  My prompt with spaces  ');
+      const branch = repo.branch(conv.id, msg3.id, { initialPrompt: '  My prompt with spaces  ' });
 
       const branchMessages = messageRepo.getByConversationId(branch.id);
 
@@ -650,7 +723,7 @@ describe('ConversationRepository', () => {
     });
 
     it('uses provided name if given', () => {
-      const branch = repo.branch(conv.id, msg3.id, 'Custom Branch Name', 'New prompt');
+      const branch = repo.branch(conv.id, msg3.id, { name: 'Custom Branch Name', initialPrompt: 'New prompt' });
 
       expect(branch.name).toBe('Custom Branch Name');
     });

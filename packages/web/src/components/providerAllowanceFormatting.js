@@ -1,6 +1,5 @@
 const SOURCE_LABELS = {
   provider: 'Reported by provider',
-  'observed-header': 'Observed from provider response headers',
   configured: 'Configured estimate',
 };
 

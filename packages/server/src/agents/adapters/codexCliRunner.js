@@ -3,19 +3,25 @@ import { createCodexEventMapper } from './codexEventMapper.js';
 import { composeCliPrompt } from './cliUtils.js';
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30000;
+const DEFAULT_STREAM_DRAIN_GRACE_MS = 5000;
 const KILL_ESCALATION_MS = 2000;
 
-export async function *executeCodexCli(child, queryParams, options, markCliUnavailable) {
-  const state = new CliState(options.model, markCliUnavailable, options);
+export async function *executeCodexCli(child, queryParams, options) {
+  const state = new CliState(options.model, options.resume, options.abortController);
+  state.assign({ child });
   const startupTimeoutMs = resolveStartupTimeoutMs(options);
 
   attachAbortHandling(child, options.abortController, state);
+  // FR-27 prompt modes: a native resume continues Codex's own persistent
+  // thread, so it receives the compact per-turn resumeInstructions (a full
+  // preamble re-appended to the thread would consume context every turn).
+  // A fresh thread — including the replay retry — carries the full preamble.
   writePromptToStdin(child, options.resume
     ? composeCliPrompt(options.resumeInstructions, queryParams.prompt)
     : composeCliPrompt(options.systemPrompt, queryParams.prompt));
   attachStdoutReader(child, state);
   attachStderrReader(child, state);
-  attachProcessLifecycleHandlers(child, state);
+  attachProcessLifecycleHandlers(child, state, options);
   startStartupTimeoutTimer(child, state, startupTimeoutMs);
 
   try {
@@ -41,10 +47,27 @@ function resolveStartupTimeoutMs(options) {
   return DEFAULT_STARTUP_TIMEOUT_MS;
 }
 
+/**
+ * Resolve the post-exit stream-drain grace, in ms.
+ *
+ * Precedence: explicit `options.streamDrainGraceMs` > `CODEX_CLI_STREAM_DRAIN_GRACE_MS`
+ * env var > default (5s). `0` disables the guard and waits indefinitely.
+ */
+function resolveDrainGraceMs(options) {
+  if (options.streamDrainGraceMs != null) return options.streamDrainGraceMs;
+  const envValue = process.env.CODEX_CLI_STREAM_DRAIN_GRACE_MS;
+  if (envValue != null && envValue !== '') {
+    const parsed = Number(envValue);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return DEFAULT_STREAM_DRAIN_GRACE_MS;
+}
+
 class CliState {
-  constructor(model, markCliUnavailable, options) {
-    this.options = options;
-    this.receivedCliEvent = false;
+  constructor(model, resume, abortController) {
+    this.resume = resume;
+    this.abortController = abortController;
+    this.receivedJsonEvent = false;
     this.pending = [];
     this.error = null;
     this.ended = false;
@@ -55,9 +78,10 @@ class CliState {
     this.killTimer = null;
     this.onAbort = null;
     this.stderrBuffer = '';
-    this.markCliUnavailable = markCliUnavailable;
     this.startupTimer = null;
     this.receivedFirstEvent = false;
+    this.exitHandled = false;
+    this.drainGraceTimer = null;
   }
 
   assign(patch) {
@@ -117,12 +141,11 @@ function writePromptToStdin(child, prompt) {
 
 function attachStdoutReader(child, state) {
   const rl = readline.createInterface({ input: child.stdout });
-  state.assign({ rl, child });
+  state.assign({ rl });
   rl.on('line', (line) => handleCliStdoutLine(line, state));
 }
 
 function handleCliStdoutLine(line, state) {
-  if (state.error) return;
   const trimmed = line.trim();
   if (!trimmed) return;
   let parsed;
@@ -133,11 +156,11 @@ function handleCliStdoutLine(line, state) {
   }
   try {
     if (!parsed || typeof parsed.type !== 'string') return;
-    state.assign({ receivedCliEvent: true });
-    if (state.options.resume && parsed.type === 'thread.started' && String(parsed.thread_id).toLowerCase() !== state.options.resume.toLowerCase()) {
-      const error = new Error(`Codex resumed unexpected thread ${parsed.thread_id}; requested ${state.options.resume}`);
+    state.assign({ receivedJsonEvent: true });
+    if (state.resume && parsed?.type === 'thread.started' && String(parsed.thread_id).toLowerCase() !== state.resume.toLowerCase()) {
+      const error = new Error(`Codex resumed unexpected thread ${parsed.thread_id}; requested ${state.resume}`);
       error.code = 'CODEX_RESUME_MISMATCH';
-      try { state.child.kill('SIGKILL'); } catch { /* process may have already exited */ }
+      try { state.child.kill('SIGKILL'); } catch { /* Child may have exited. */ }
       throw error;
     }
     const mapped = state.mapper.map(parsed);
@@ -155,33 +178,57 @@ function attachStderrReader(child, state) {
   });
 }
 
-function attachProcessLifecycleHandlers(child, state) {
+function attachProcessLifecycleHandlers(child, state, options) {
   child.on('error', (error) => {
     if (error?.code === 'ENOENT') {
-      state.markCliUnavailable?.();
       state.failWith(makeCliNotFoundError());
       return;
     }
     state.failWith(error);
   });
 
-  child.on('exit', (code) => {
-    // Exit can precede the last stdout/stderr bytes. Classify only after both
-    // streams have drained so a late event cannot be mistaken for a miss.
-    if (!state.options.resume || state.error || state.options.abortController?.signal?.aborted) {
-      return handleChildExit(code, state);
+  // Exit vs close contract (Node): 'exit' only means the process terminated —
+  // its stdio streams may stay open afterwards (e.g. a grandchild that
+  // inherited the pipe, or output that is still in flight). The completion
+  // boundary is stream 'end'/'close', so classification and finalization must
+  // wait for the streams to drain: a final answer or a resume-miss diagnostic
+  // written after 'exit' is real output and must never be dropped or misread.
+  child.on('exit', (code) => handleExitAfterDrain(code, state, child, options));
+}
+
+function handleExitAfterDrain(code, state, child, options) {
+  if (state.exitHandled) return;
+  state.assign({ exitHandled: true });
+  if (state.error) return handleChildExit(code, state);
+  const streams = [child.stdout, child.stderr].filter(
+    (stream) => stream && !stream.readableEnded && !stream.destroyed,
+  );
+  if (streams.length === 0) return handleChildExit(code, state);
+  const graceMs = resolveDrainGraceMs(options);
+  const settle = () => {
+    if (state.drainGraceTimer) {
+      clearTimeout(state.drainGraceTimer);
+      state.assign({ drainGraceTimer: null });
     }
-    const streams = [child.stdout, child.stderr].filter(stream => stream && !stream.readableEnded && !stream.destroyed);
-    if (streams.length === 0) return handleChildExit(code, state);
-    Promise.all(streams.map(stream => new Promise(resolve => {
-      stream.once('end', resolve);
-      stream.once('close', resolve);
-    }))).then(() => handleChildExit(code, state));
+    handleChildExit(code, state);
+  };
+  // Hang guard: bound the drain so a stream that never closes (a grandchild
+  // holding the pipe) cannot wedge the generator past the grace period.
+  if (graceMs > 0) {
+    state.assign({ drainGraceTimer: setTimeout(settle, graceMs) });
+  }
+  Promise.all(streams.map(waitForEndOrClose)).then(settle);
+}
+
+function waitForEndOrClose(stream) {
+  return new Promise((resolve) => {
+    stream.once('end', resolve);
+    stream.once('close', resolve);
   });
 }
 
 function makeCliNotFoundError() {
-  const error = new Error('Codex CLI not found');
+  const error = new Error('Codex CLI not found. Install it (`npm i -g @openai/codex@latest`), run `codex login`, and make sure `codex` is on PATH.');
   error.code = 'CODEX_CLI_NOT_FOUND';
   return error;
 }
@@ -189,28 +236,65 @@ function makeCliNotFoundError() {
 function handleChildExit(code, state) {
   state.markEnded();
   if (code !== 0 && !state.error) {
-    state.failWith(makeCliExitError(code, state.stderrBuffer, state));
+    state.failWith(makeExitErrorFor(code, state));
   } else if (!state.error) {
     finalizeMappedEvents(state);
   }
   state.tickWaiter();
 }
 
-function makeCliExitError(code, stderrBuffer, state) {
-  const stderrTrimmed = stderrBuffer.trim();
-  const error = stderrTrimmed.length > 0
-    ? new Error(stderrTrimmed)
-    : new Error(`Codex CLI exited with code ${code}`);
-  error.code = 'CODEX_CLI_EXIT';
-  if (state.options.resume && !state.receivedCliEvent && !state.options.abortController?.signal?.aborted) {
-    if (/no rollout found for thread id|thread\/resume failed|thread not found/i.test(stderrTrimmed)) {
-      error.code = 'CODEX_RESUME_NOT_FOUND';
-    } else {
-      error.message = `Codex resume ${state.options.resume}: ${error.message}`;
-    }
+function makeExitErrorFor(code, state) {
+  const { resume, stderrBuffer } = state;
+  if (resume && !state.abortController?.signal?.aborted && !state.receivedJsonEvent) {
+    if (isUnsupportedResumeSubcommand(stderrBuffer)) return makeUnsupportedResumeError(stderrBuffer);
+    if (isResumeMissStderr(stderrBuffer)) return makeResumeMissError(stderrBuffer);
   }
+  return makeCliExitError(code, stderrBuffer, resume);
+}
+
+const RESUME_MISS_PATTERN = /no rollout found for thread id|thread\/resume failed|thread not found/i;
+const UNSUPPORTED_RESUME_PATTERN = /unrecognized subcommand ['"]?resume|unexpected argument ['"]?resume/i;
+
+function isResumeMissStderr(stderr) {
+  return RESUME_MISS_PATTERN.test(stderr);
+}
+
+function isUnsupportedResumeSubcommand(stderr) {
+  return UNSUPPORTED_RESUME_PATTERN.test(stderr);
+}
+
+function makeResumeMissError(stderrBuffer) {
+  const error = new Error(stderrBuffer.trim() || 'Codex thread could not be restored (no rollout found)');
+  error.code = 'CODEX_RESUME_NOT_FOUND';
+  return error;
+}
+
+function makeUnsupportedResumeError(stderrBuffer) {
+  const stderrSuffix = stderrBuffer.trim() ? `\n\n${stderrBuffer.trim()}` : '';
+  const error = new Error(
+    'The installed Codex CLI does not support `codex exec resume` (requires >= 0.124.0). '
+    + `Upgrade with \`npm i -g @openai/codex@latest\`, run \`codex login\`, and try again.${stderrSuffix}`,
+  );
+  error.code = 'CODEX_CLI_EXIT';
+  return error;
+}
+
+function makeCliExitError(code, stderrBuffer, resumeThreadId) {
+  const stderrTrimmed = stderrBuffer.trim();
+  const message = stderrTrimmed.length > 0
+    ? annotateResumeThread(stderrTrimmed, resumeThreadId)
+    : `Codex CLI exited with code ${code}${resumeThreadId ? ` (thread ${resumeThreadId})` : ''}`;
+  const error = new Error(message);
+  error.code = 'CODEX_CLI_EXIT';
   error.exitCode = code;
   return error;
+}
+
+// A permanent resume failure that misses the miss patterns must still be
+// diagnosable, so the attempted thread id travels with the error message.
+function annotateResumeThread(message, resumeThreadId) {
+  if (!resumeThreadId || message.includes(resumeThreadId)) return message;
+  return `${message} (thread ${resumeThreadId})`;
 }
 
 function finalizeMappedEvents(state) {
@@ -268,5 +352,6 @@ function cleanupCli(abortController, state) {
   }
   if (state.killTimer) clearTimeout(state.killTimer);
   if (state.startupTimer) clearTimeout(state.startupTimer);
+  if (state.drainGraceTimer) clearTimeout(state.drainGraceTimer);
   try { state.rl?.close(); } catch { /* ignore */ }
 }

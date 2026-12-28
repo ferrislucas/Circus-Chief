@@ -140,7 +140,7 @@ export const ProviderAllowanceStatus = z.enum([
   'available', 'warning', 'critical', 'exhausted', 'unknown', 'stale',
 ]);
 export const ProviderAllowanceUnit = z.enum(['tokens', 'requests', 'credits', 'other']);
-export const ProviderAllowanceSource = z.enum(['provider', 'observed-header', 'configured']);
+export const ProviderAllowanceSource = z.enum(['provider', 'configured']);
 export const ProviderAllowance = z.object({
   key: z.string().min(1),
   label: z.string().min(1),

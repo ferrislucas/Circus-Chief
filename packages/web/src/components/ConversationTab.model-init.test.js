@@ -224,7 +224,7 @@ describe('ConversationTab - Model Initialization Bug', () => {
       props,
       global: {
         stubs: {
-          ConversationPanel: { template: '<div class="conversation-panel-stub"></div>' },
+          ConversationTabs: { template: '<div class="conversation-tabs-stub"></div>' },
           TodoDrawer: { template: '<div class="todo-drawer-stub"></div>' },
           WorkLogPanel: { template: '<div class="work-log-panel-stub"></div>' },
           LiveWorkLogPanel: { template: '<div class="live-work-log-panel-stub"></div>' },

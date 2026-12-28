@@ -528,9 +528,7 @@ function setupSubscription(sessionId) {
   }));
   wsCleanups.push(currentSubscription.onConversationCreated((conversation) => sessionsStore.addConversation(conversation)));
   wsCleanups.push(currentSubscription.onConversationUpdated((conversation) => sessionsStore.updateConversation(conversation)));
-  if (currentSubscription.onContextReplay) wsCleanups.push(currentSubscription.onContextReplay(() => {
-    uiStore.info('The Codex thread was unavailable. This turn is continuing from the conversation transcript.');
-  }));
+  wsCleanups.push(currentSubscription.onConversationDeleted((conversationId, newActiveConversation) => sessionsStore.removeConversation(conversationId, newActiveConversation, sessionId)));
   wsCleanups.push(currentSubscription.onTierFailover((payload) => {
     const from = payload.fromModel || 'previous model';
     const to = payload.toModel || payload.toProviderId || 'next member';
@@ -540,6 +538,11 @@ function setupSubscription(sessionId) {
   }));
   wsCleanups.push(currentSubscription.onTierDegraded((payload) => {
     uiStore.info(formatTierDegradedNotice(payload));
+  }));
+  // FR-29: a Codex turn degraded to transcript replay — tell every viewer once
+  // per open window (this component is mounted by both the session page and overlay).
+  wsCleanups.push(currentSubscription.onContextReplay((payload) => {
+    uiStore.info(payload?.message || "The agent's thread couldn't be restored — this turn continued from the conversation transcript.");
   }));
   wsCleanups.push(currentSubscription.onPrompt((prompt) => promptsStore.show(prompt)));
   wsCleanups.push(currentSubscription.onPromptResolved((promptId, promptSessionId) => promptsStore.resolved(promptId, promptSessionId)));

@@ -42,6 +42,10 @@ async function findPinnedRolloutFile({ sessionsRoot, startedAfterMs, sessionId }
   for (const dayRoot of rolloutDayRoots(sessionsRoot, startedAfterMs)) {
     match ??= await findSessionRolloutFile(dayRoot, sessionId);
   }
+  // A resumed thread can live in a day folder far from the session start
+  // (the original rollout was created days earlier); fall back to a full
+  // search of the sessions tree before giving up on the fallback allowance.
+  match ??= await findSessionRolloutFile(sessionsRoot, sessionId);
   return match;
 }
 

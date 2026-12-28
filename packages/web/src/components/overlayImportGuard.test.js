@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 
 // Import component sources as raw text via Vite's ?raw query
 import ConversationTab from './ConversationTab.vue?raw';
+import ConversationTabs from './ConversationTabs.vue?raw';
 import SessionChatPicker from './SessionChatPicker.vue?raw';
 import ConversationPanel from './ConversationPanel.vue?raw';
 import ConversationMessages from './ConversationMessages.vue?raw';
@@ -32,6 +33,7 @@ import ModelSelector from './ModelSelector.vue?raw';
 
 const overlayComponents = [
   { name: 'ConversationTab.vue', source: ConversationTab },
+  { name: 'ConversationTabs.vue', source: ConversationTabs },
   { name: 'SessionChatPicker.vue', source: SessionChatPicker },
   { name: 'ConversationPanel.vue', source: ConversationPanel },
   { name: 'ConversationMessages.vue', source: ConversationMessages },
