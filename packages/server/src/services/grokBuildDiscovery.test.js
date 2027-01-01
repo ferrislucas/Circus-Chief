@@ -2,12 +2,24 @@ import { EventEmitter } from 'events';
 import { describe, expect, it } from 'vitest';
 import {
   _resetGrokDiscoveryCacheForTests,
+  isGrokModelId,
   parseGrokModelsOutput,
   probeGrokModels,
   refreshGrokCatalogIfEmpty,
   upsertGrokModels,
   XAI_PROVIDER_ID,
 } from './grokBuildDiscovery.js';
+
+describe('isGrokModelId', () => {
+  it('accepts only case-sensitive grok- prefixed ids', () => {
+    expect(isGrokModelId('grok-4.7')).toBe(true);
+    expect(isGrokModelId('grok-4.7-build-fast')).toBe(true);
+    for (const id of ['claude-opus-5', 'gpt-6-sol', 'default', 'composer-2.5',
+                      'GROK-4.7', 'grok', '', null, undefined, 42]) {
+      expect(isGrokModelId(id), String(id)).toBe(false);
+    }
+  });
+});
 
 describe('grok model discovery', () => {
   it('parses JSON and plain model lists and drops junk', () => {

@@ -5,6 +5,9 @@ export const XAI_PROVIDER_ID = 'xai-default';
 const NEGATIVE_TTL_MS = 60_000;
 let negativeUntil = 0;
 
+/** FRD FR-1: the single Grok-model predicate. Case-sensitive by design (FRD §8). */
+export const isGrokModelId = (id) => typeof id === 'string' && /^grok-/.test(id);
+
 /**
  * Parse `grok models` output. Accepts a JSON array or object with a models
  * list, otherwise non-empty lines whose first token looks like a model id.
