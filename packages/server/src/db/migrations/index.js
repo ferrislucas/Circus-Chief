@@ -323,7 +323,6 @@ export const allMigrations = validateMigrations([
   pr.get('provider-models-unique-active-identity-index'),
   pr.get('provider-models-sync-catalog-lifecycle'),
   pr.get('provider-models-disable-older-lifecycle-once'),
-  pr.get('provider-models-sweep-non-grok-discovered-once'),
 
   // --- Pending conversation ID for existing-message retry on reschedule ---
   s.get('sessions-add-pending_conversation_id'),
@@ -341,6 +340,10 @@ export const allMigrations = validateMigrations([
   mt.get('sessions-add-last-executed-pair'),
   // Present before the historical Kanban cutover so its copy SQL can retain it.
   mt.get('model-tiers-provider-pair-columns'),
+  // After model_tier_members and sessions.resolved_model exist so the sweep
+  // can degrade emptied tiers in the same transaction. The originally planned
+  // slot after disable-older-lifecycle-once is too early on upgraded DBs.
+  pr.get('provider-models-sweep-non-grok-discovered-once'),
   mt.get('model-tiers-repair-members-and-unique-indexes'),
 
   // --- Reserve the Model Tier reference prefix from concrete provider ids ---

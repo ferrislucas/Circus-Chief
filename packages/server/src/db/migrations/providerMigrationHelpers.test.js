@@ -3,13 +3,20 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { describe, it, expect, vi } from 'vitest';
-import { CLAUDE_MODELS, MUSE_MODELS } from '@circuschief/shared';
+import { CLAUDE_MODELS, MUSE_MODELS, buildTierRef } from '@circuschief/shared';
 import { seedBuiltInAnthropicProvider, seedBuiltInMetaProvider, seedBuiltInXaiProvider, widenProvidersKindCheck, sweepNonGrokDiscoveredModelsOnce } from './providerMigrationHelpers.js';
 import { allMigrations } from './index.js';
 import { seedBaselineData } from '../seedBaselineData.js';
 import { getModels } from '../providerModelOperations.js';
 import { GROK_DISCOVERY_DESCRIPTION } from '../../services/grokBuildDiscovery.js';
 import { logger } from '../../logger.js';
+import { databaseManager } from '../DatabaseManager.js';
+import {
+  modelTiers,
+  projects,
+  projectDefaults,
+  sessions,
+} from '../../database.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -726,5 +733,40 @@ describe('sweepNonGrokDiscoveredModelsOnce', () => {
     const sweepAt = names.indexOf('provider-models-sweep-non-grok-discovered-once');
     expect(sweepAt).toBeGreaterThan(names.indexOf('provider-models-add-removed-at'));
     expect(sweepAt).toBeGreaterThan(names.indexOf('app_settings-create-table'));
+  });
+
+  it('degrades consumers of a tier whose only member is a swept discovery row', () => {
+    const db = databaseManager.get();
+    db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+    insertDiscoveryRow(db, 'xai-default', 'claude-opus-5');
+    const tier = modelTiers.create({
+      name: 'Swept sole member',
+      members: [{ providerId: 'xai-default', modelId: 'claude-opus-5', position: 0 }],
+    });
+    const tierRef = buildTierRef(tier.id);
+    const project = projects.create('Sweep tier consumers', '/tmp/sweep-tier-consumers');
+    projectDefaults.upsert(project.id, { model: tierRef, providerId: null });
+    const session = sessions.create(project.id, 'Sweep tier session', 'Later', {
+      status: 'scheduled', model: tierRef,
+    });
+
+    sweepNonGrokDiscoveredModelsOnce(db);
+
+    expect(projectDefaults.getByProjectId(project.id)).toMatchObject({ model: null, providerId: null });
+    expect(sessions.getById(session.id)).toMatchObject({ model: null, providerId: null });
+    expect(markerExists(db)).toBe(true);
+  });
+
+  it('rolls back soft-removal and the marker when degrade throws', () => {
+    const db = sweepDb();
+    try {
+      expect(() => sweepNonGrokDiscoveredModelsOnce(db, {
+        degrade: () => { throw new Error('degrade failed'); },
+      })).toThrow('degrade failed');
+      expect(getModels(db, 'xai-default')).toHaveLength(60);
+      expect(markerExists(db)).toBe(false);
+    } finally {
+      db.close();
+    }
   });
 });
