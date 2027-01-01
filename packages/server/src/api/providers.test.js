@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
+import { EventEmitter } from 'events';
+import { _resetGrokDiscoveryCacheForTests, upsertGrokModels, XAI_PROVIDER_ID } from '../services/grokBuildDiscovery.js';
 import request from 'supertest';
 import { tmpdir } from 'node:os';
 import { modelProviders, modelTiers, projects, sessions } from '../database.js';
@@ -12,6 +14,23 @@ const { mockAllowanceService } = vi.hoisted(() => ({
     observe: vi.fn(),
   },
 }));
+
+const grokProbe = vi.hoisted(() => ({ spawns: 0, stdout: '', exitCode: 1 }));
+vi.mock('../services/grokBuildDiscovery.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, refreshGrokCatalogIfEmpty: (opts = {}) => actual.refreshGrokCatalogIfEmpty({
+    ...opts,
+    spawnImpl: () => {
+      grokProbe.spawns += 1;
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      queueMicrotask(() => { child.stdout.emit('data', grokProbe.stdout); child.emit('exit', grokProbe.exitCode); });
+      return child;
+    },
+  }) };
+});
 
 // Mock providerTestService so we can spy on kind forwarding without hitting
 // external APIs. buildProviderTestConfig stays real: it is the shared
@@ -63,6 +82,42 @@ describe('Providers API', () => {
     app = express();
     app.use(express.json());
     app.use('/api/providers', providersRouter);
+  });
+
+  describe('xAI catalog discovery', () => {
+    beforeEach(() => {
+      _resetGrokDiscoveryCacheForTests();
+      grokProbe.spawns = 0;
+      grokProbe.stdout = 'grok-4.5\n';
+      grokProbe.exitCode = 0;
+    });
+    afterEach(() => _resetGrokDiscoveryCacheForTests());
+
+    it('keeps a deleted model removed and limits empty-catalog probes', async () => {
+      const row = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4.5', displayName: 'grok-4.5' });
+      await request(app).delete(`/api/providers/${XAI_PROVIDER_ID}/models/${row.id}`).expect(204);
+      const removedAt = modelProviders.getModelById(row.id).removedAt;
+      for (let i = 0; i < 2; i += 1) {
+        const response = await request(app).get('/api/providers').expect(200);
+        expect(response.body.find((provider) => provider.id === XAI_PROVIDER_ID).models).toEqual([]);
+      }
+      expect(grokProbe.spawns).toBe(1);
+      expect(modelProviders.getModelById(row.id).removedAt).toBe(removedAt);
+      expect(modelProviders.getModels(XAI_PROVIDER_ID, { includeRemoved: true })).toHaveLength(1);
+      const detail = await request(app).get(`/api/providers/${XAI_PROVIDER_ID}`).expect(200);
+      expect(detail.body.models).toEqual([]);
+    });
+
+    it('restores a removed model only on explicit re-add', async () => {
+      const row = modelProviders.addModel(XAI_PROVIDER_ID, { modelId: 'grok-4.5', displayName: 'grok-4.5' });
+      await request(app).delete(`/api/providers/${XAI_PROVIDER_ID}/models/${row.id}`).expect(204);
+      const restored = await request(app).post(`/api/providers/${XAI_PROVIDER_ID}/models`)
+        .send({ modelId: 'grok-4.5', displayName: 'Grok 4.5' }).expect(201);
+      expect(restored.body).toMatchObject({ id: row.id, removedAt: null, displayName: 'Grok 4.5' });
+      const before = modelProviders.getModelById(row.id);
+      expect(upsertGrokModels(modelProviders, ['grok-4.5', 'grok-4.7'])).toEqual(['grok-4.7']);
+      expect(modelProviders.getModelById(row.id)).toEqual(before);
+    });
   });
 
   describe('tier degradation reconciliation', () => {

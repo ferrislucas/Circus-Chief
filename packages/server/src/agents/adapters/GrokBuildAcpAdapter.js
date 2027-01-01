@@ -56,7 +56,7 @@ export class GrokBuildAcpAdapter extends BaseAgent {
     let nativeId = null;
     try {
       const init = await client.start();
-      this._rememberModels(modelsFromInitialize(init));
+      rememberModelsSafely(this, modelsFromInitialize(init));
       const opened = await openSession(client, options, init);
       turn.beginUpdates();
       nativeId = opened.sessionId;
@@ -221,4 +221,11 @@ function createEventQueue() {
       }
     },
   };
+}
+
+// Catalog discovery is best-effort and must not interrupt a turn.
+function rememberModelsSafely(adapter, models) {
+  try {
+    Promise.resolve(adapter._rememberModels(models)).catch(() => {});
+  } catch { /* discovery failed synchronously */ }
 }
