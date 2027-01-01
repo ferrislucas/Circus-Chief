@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it } from 'vitest';
 import { GrokBuildAcpAdapter } from './GrokBuildAcpAdapter.js';
+import { upsertGrokModels, XAI_PROVIDER_ID } from '../../services/grokBuildDiscovery.js';
 
-function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', configVia = 'top' } = {}) {
+function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', configVia = 'top', availableModels = ['grok-build'] } = {}) {
   const stdout = new EventEmitter();
   const child = new EventEmitter();
   let buffer = '';
@@ -40,7 +41,7 @@ function createPeer({ prompt = 'ok', loadSession = true, sessionId = 'sess-1', c
           protocolVersion: 1,
           agentCapabilities: { loadSession },
           authMethods: [{ id: 'cached_token' }],
-          _meta: { modelState: { currentModelId: 'grok-build', availableModels: ['grok-build'] } },
+          _meta: { modelState: { currentModelId: availableModels[0], availableModels } },
         },
       });
     } else if (message.method === 'authenticate') {
@@ -283,6 +284,17 @@ describe('GrokBuildAcpAdapter', () => {
       })) events.push(event);
     })()).rejects.toMatchObject({ code: 'GROK_RESUME_UNSUPPORTED' });
     expect(events[0]).toMatchObject({ type: 'system', session_id: null, model: 'grok-build' });
+  });
+
+  it('persists only grok-* ids reported by the ACP initialize handshake', async () => {
+    const peer = createPeer({ availableModels: ['grok-4.7', 'gemini-4-neon', 'claude-opus-5'] });
+    const added = [];
+    const fakeProviders = { getById: () => ({ id: XAI_PROVIDER_ID, models: [] }),
+                            addModel: (_id, d) => added.push(d.modelId) };
+    const agent = new GrokBuildAcpAdapter({ spawnImpl: peer.spawn,
+      rememberModels: (ids) => upsertGrokModels(fakeProviders, ids) });
+    await collect(agent.execute({ prompt: 'Hello', options: { cwd: '/work/tree', model: 'grok-4.7', effortLevel: 'high', env: {}, providerId: 'xai-default' } }));
+    expect(added).toEqual(['grok-4.7']);
   });
 });
 

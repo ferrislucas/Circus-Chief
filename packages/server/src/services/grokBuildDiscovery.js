@@ -107,6 +107,7 @@ export function upsertGrokModels(modelProviders, modelIds) {
   const existing = new Set((provider.models || []).map((model) => model.modelId));
   const added = [];
   for (const modelId of modelIds) {
+    if (!isGrokModelId(modelId)) continue;
     if (existing.has(modelId)) continue;
     try {
       modelProviders.addModel(XAI_PROVIDER_ID, {

@@ -1,11 +1,22 @@
 import { EventEmitter } from 'events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const remembered = vi.hoisted(() => []);
+
+vi.mock('../database.js', () => ({
+  modelProviders: {
+    getById: () => ({ id: 'xai-default', models: [] }),
+    addModel: (_id, d) => remembered.push(d.modelId),
+  },
+}));
+
 import {
   _resetGrokDiscoveryCacheForTests,
   isGrokModelId,
   parseGrokModelsOutput,
   probeGrokModels,
   refreshGrokCatalogIfEmpty,
+  rememberGrokModels,
   upsertGrokModels,
   XAI_PROVIDER_ID,
 } from './grokBuildDiscovery.js';
@@ -153,6 +164,15 @@ describe('grok model discovery', () => {
     };
     expect(upsertGrokModels(providers, ['grok-build', 'grok-4'])).toEqual(['grok-4']);
     expect(added).toEqual(['grok-4']);
+    added.length = 0;
+    expect(upsertGrokModels(providers, ['grok-4.7', 'claude-opus-5', 'gpt-6-sol'])).toEqual(['grok-4.7']);
+    expect(added).toEqual(['grok-4.7']);
+  });
+
+  it('rememberGrokModels persists only grok-* ids', async () => {
+    remembered.length = 0;
+    expect(await rememberGrokModels(['grok-4.7', 'gemini-4-neon'])).toEqual(['grok-4.7']);
+    expect(remembered).toEqual(['grok-4.7']);
   });
 });
 
