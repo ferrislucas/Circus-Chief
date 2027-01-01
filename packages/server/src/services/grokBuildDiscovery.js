@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import { normalizeModelIds } from '../agents/adapters/grokAcpEventMapper.js';
 
 export const XAI_PROVIDER_ID = 'xai-default';
+export const GROK_DISCOVERY_DESCRIPTION = 'Reported by the local Grok Build CLI';
 const NEGATIVE_TTL_MS = 60_000;
 let negativeUntil = 0;
 
@@ -113,7 +114,7 @@ export function upsertGrokModels(modelProviders, modelIds) {
       modelProviders.addModel(XAI_PROVIDER_ID, {
         modelId,
         displayName: modelId,
-        description: 'Reported by the local Grok Build CLI',
+        description: GROK_DISCOVERY_DESCRIPTION,
         tier: 'custom',
       });
       existing.add(modelId);

@@ -2,6 +2,8 @@
 import { CLAUDE_MODELS, OPENAI_MODELS, MUSE_MODELS } from '@circuschief/shared';
 import { getTableSql } from './migrationUtils.js';
 import { BUILT_IN_OPENAI_COMMIT_ATTRIBUTION } from '../seedBaselineData.js';
+import { logger } from '../../logger.js';
+import { isGrokModelId, GROK_DISCOVERY_DESCRIPTION } from '../../services/grokBuildDiscovery.js';
 
 const ANTHROPIC_PROVIDER_ID = 'anthropic-default';
 const OPENAI_PROVIDER_ID = 'openai-default';
@@ -501,4 +503,26 @@ export function dedupeActiveProviderModelIdentities(db) {
     }
   });
   transaction();
+}
+
+const NON_GROK_SWEEP_MARKER = 'provider_models_sweep_non_grok_discovered_v1';
+
+export function sweepNonGrokDiscoveredModelsOnce(db) {
+  if (db.prepare('SELECT 1 FROM app_settings WHERE key = ?').get(NON_GROK_SWEEP_MARKER)) return { removed: 0 };
+  const select = db.prepare(`SELECT id, model_id FROM provider_models
+    WHERE provider_id = ? AND removed_at IS NULL AND description = ?`);
+  const now = Date.now();
+  const remove = () => {
+    const doomed = select.all(XAI_PROVIDER_ID, GROK_DISCOVERY_DESCRIPTION)
+      .filter((row) => !isGrokModelId(row.model_id));
+    const soft = db.prepare('UPDATE provider_models SET removed_at = ? WHERE id = ?');
+    for (const row of doomed) soft.run(now, row.id);
+    return doomed;
+  };
+  // TODO(Cycle 5): wrap soft-removal, tier degradation, and the marker in one transaction.
+  const doomed = db.transaction(remove)();
+  db.prepare('INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
+    .run(NON_GROK_SWEEP_MARKER, 'done', now);
+  if (doomed.length) logger.info(`Swept ${doomed.length} non-Grok discovery rows from xai-default`);
+  return { removed: doomed.length };
 }

@@ -323,6 +323,7 @@ export const allMigrations = validateMigrations([
   pr.get('provider-models-unique-active-identity-index'),
   pr.get('provider-models-sync-catalog-lifecycle'),
   pr.get('provider-models-disable-older-lifecycle-once'),
+  pr.get('provider-models-sweep-non-grok-discovered-once'),
 
   // --- Pending conversation ID for existing-message retry on reschedule ---
   s.get('sessions-add-pending_conversation_id'),
