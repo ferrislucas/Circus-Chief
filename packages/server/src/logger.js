@@ -9,6 +9,11 @@ export const logger = {
       console.log(...args);
     }
   },
+  info: (...args) => {
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(...args);
+    }
+  },
   error: (...args) => {
     console.error(...args);
   },

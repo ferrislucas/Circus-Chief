@@ -2,12 +2,21 @@ import Database from 'better-sqlite3';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { describe, it, expect } from 'vitest';
-import { CLAUDE_MODELS, MUSE_MODELS } from '@circuschief/shared';
-import { seedBuiltInAnthropicProvider, seedBuiltInMetaProvider, seedBuiltInXaiProvider, widenProvidersKindCheck } from './providerMigrationHelpers.js';
+import { describe, it, expect, vi } from 'vitest';
+import { CLAUDE_MODELS, MUSE_MODELS, buildTierRef } from '@circuschief/shared';
+import { seedBuiltInAnthropicProvider, seedBuiltInMetaProvider, seedBuiltInXaiProvider, widenProvidersKindCheck, sweepNonGrokDiscoveredModelsOnce } from './providerMigrationHelpers.js';
 import { allMigrations } from './index.js';
 import { seedBaselineData } from '../seedBaselineData.js';
 import { getModels } from '../providerModelOperations.js';
+import { GROK_DISCOVERY_DESCRIPTION } from '../../services/grokModelIdentity.js';
+import { logger } from '../../logger.js';
+import { databaseManager } from '../DatabaseManager.js';
+import {
+  modelTiers,
+  projects,
+  projectDefaults,
+  sessions,
+} from '../../database.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -555,6 +564,226 @@ describe('Opus 4.8 lifecycle disable (Slice C: no dedicated transition migration
       const opus48 = getModels(db, 'anthropic-default').find((m) => m.modelId === 'claude-opus-4-8');
       expect(opus48).toBeDefined();
       expect(opus48.enabled).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+const SWEEP_MARKER = 'provider_models_sweep_non_grok_discovered_v1';
+const GROK_IDS = ['grok-4.7', 'grok-4.6', 'grok-4.5'];
+const NON_GROK_IDS = [
+  'default', 'composer-2.5', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5',
+  'claude-opus-4-8', 'gemini-4-neon', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol',
+  'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-4-argon',
+  'gpt-5.6-sol', 'gpt-5.5', 'claude-fable-5-2', 'gpt-6.3-astra', 'gpt-6.2-astra',
+  'gpt-6-astra', 'claude-fable-5-1', 'claude-fable-5', 'gemini-3.8-flash',
+  'muse-spark-1.3', 'gpt-6.1-terra', 'gpt-5.6-terra', 'claude-sonnet-5-6',
+  'claude-sonnet-5-5', 'muse-wonder-1.0', 'claude-sonnet-5', 'claude-sonnet-4-6',
+  'gpt-5.3-codex', 'claude-opus-4-7', 'gpt-5.4', 'claude-opus-4-6', 'claude-opus-4-5',
+  'gpt-5.2', 'gpt-6-luna', 'gpt-5.6-luna', 'gemini-3.1-pro', 'gpt-5.4-mini',
+  'gpt-5.4-nano', 'claude-haiku-5-5', 'claude-haiku-4-5', 'gpt-5.1', 'gemini-3-flash',
+  'gemini-3.5-flash', 'claude-sonnet-4', 'gemini-2.5-flash', 'kimi-k3', 'kimi-k2.7-code',
+  'glm-5.2', 'glm-5p3', 'glm-5p3-flash', 'aws-bedrock-ergo-1-0', 'deepseek-v41-flash-1017',
+  'muse-ember-1.1',
+];
+
+function migratedDb() {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  const schema = readFileSync(join(__dirname, '..', '..', 'schema.sql'), 'utf-8');
+  db.exec(schema);
+  seedBaselineData(db);
+  for (const migration of allMigrations) {
+    migration.up(db);
+  }
+  return db;
+}
+
+function insertDiscoveryRow(db, providerId, modelId, description = GROK_DISCOVERY_DESCRIPTION) {
+  db.prepare(
+    `INSERT INTO provider_models (id, provider_id, model_id, display_name, description, tier, enabled, created_at)
+     VALUES (?, ?, ?, ?, ?, 'custom', 1, ?)`
+  ).run(`${providerId}:${modelId}`, providerId, modelId, modelId, description, Date.now());
+}
+
+function sweepDb() {
+  const db = migratedDb();
+  db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+  for (const modelId of [...GROK_IDS, ...NON_GROK_IDS]) {
+    insertDiscoveryRow(db, 'xai-default', modelId);
+  }
+  return db;
+}
+
+function markerExists(db) {
+  return Boolean(db.prepare('SELECT 1 FROM app_settings WHERE key = ?').get(SWEEP_MARKER));
+}
+
+describe('sweepNonGrokDiscoveredModelsOnce', () => {
+  it('soft-removes the 57 non-Grok discovery rows and writes the marker', () => {
+    const db = sweepDb();
+    try {
+      expect(NON_GROK_IDS).toHaveLength(57);
+      expect(sweepNonGrokDiscoveredModelsOnce(db)).toEqual({ removed: 57 });
+      expect(getModels(db, 'xai-default').map((m) => m.modelId).sort()).toEqual([...GROK_IDS].sort());
+      const removed = db.prepare(
+        `SELECT COUNT(*) AS n FROM provider_models
+         WHERE provider_id = 'xai-default' AND removed_at IS NOT NULL
+           AND description = ?`
+      ).get(GROK_DISCOVERY_DESCRIPTION);
+      expect(removed.n).toBe(57);
+      expect(markerExists(db)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('leaves a user-added non-Grok row on xai-default untouched', () => {
+    const db = migratedDb();
+    try {
+      db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+      insertDiscoveryRow(db, 'xai-default', 'claude-opus-5', 'Custom');
+      sweepNonGrokDiscoveredModelsOnce(db);
+      const row = db.prepare(
+        `SELECT removed_at AS removedAt FROM provider_models
+         WHERE provider_id = 'xai-default' AND model_id = 'claude-opus-5'`
+      ).get();
+      expect(row.removedAt).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('leaves a discovery-signature row on another provider untouched', () => {
+    const db = sweepDb();
+    try {
+      insertDiscoveryRow(db, 'openai-default', 'claude-opus-5');
+      sweepNonGrokDiscoveredModelsOnce(db);
+      const row = db.prepare(
+        `SELECT removed_at AS removedAt FROM provider_models
+         WHERE provider_id = 'openai-default' AND model_id = 'claude-opus-5'`
+      ).get();
+      expect(row.removedAt).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('is a no-op on a second run', () => {
+    const db = sweepDb();
+    try {
+      sweepNonGrokDiscoveredModelsOnce(db);
+      const before = db.prepare(
+        `SELECT id, removed_at AS removedAt FROM provider_models WHERE provider_id = 'xai-default' ORDER BY id`
+      ).all();
+      expect(sweepNonGrokDiscoveredModelsOnce(db)).toEqual({ removed: 0 });
+      const after = db.prepare(
+        `SELECT id, removed_at AS removedAt FROM provider_models WHERE provider_id = 'xai-default' ORDER BY id`
+      ).all();
+      expect(after).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('is a no-op on a fresh database and still writes the marker', () => {
+    const db = migratedDb();
+    try {
+      db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+      expect(sweepNonGrokDiscoveredModelsOnce(db)).toEqual({ removed: 0 });
+      expect(markerExists(db)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('logs the swept count once and stays silent on a zero-row run', () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => {});
+    const db = sweepDb();
+    const fresh = migratedDb();
+    try {
+      sweepNonGrokDiscoveredModelsOnce(db);
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(String(info.mock.calls[0][0])).toContain('57');
+      info.mockClear();
+      fresh.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+      sweepNonGrokDiscoveredModelsOnce(fresh);
+      expect(info).not.toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+      db.close();
+      fresh.close();
+    }
+  });
+
+  it('keeps a swept row resolvable through includeRemoved', () => {
+    const db = sweepDb();
+    try {
+      sweepNonGrokDiscoveredModelsOnce(db);
+      expect(getModels(db, 'xai-default', { includeRemoved: true }).some((m) => m.modelId === 'claude-opus-5')).toBe(true);
+      expect(getModels(db, 'xai-default').some((m) => m.modelId === 'claude-opus-5')).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('registers the sweep after every table and column its degradation SQL reads', () => {
+    const names = allMigrations.map((m) => m.name);
+    // Assert each index is real: a misspelled dependency name would otherwise
+    // yield -1 and pass the ordering check trivially.
+    const at = (name) => {
+      const index = names.indexOf(name);
+      expect(index, `migration "${name}" must be registered`).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const sweepAt = at('provider-models-sweep-non-grok-discovered-once');
+    expect(sweepAt).toBeGreaterThan(at('provider-models-add-removed-at'));
+    expect(sweepAt).toBeGreaterThan(at('app_settings-create-table'));
+    // The sweep degrades emptied tiers in the same transaction, so on an
+    // upgraded DB (migrations run before schema.sql is applied) it must land
+    // after the tier tables and the session/template/lane/defaults pair columns
+    // exist. migratedDb() above applies schema.sql first, so no behavioural
+    // test here can catch a bad reorder -- these assertions are the only guard.
+    expect(sweepAt).toBeGreaterThan(at('model_tiers-create-tables'));
+    expect(sweepAt).toBeGreaterThan(at('sessions-add-resolved_model'));
+    expect(sweepAt).toBeGreaterThan(at('model-tiers-provider-pair-columns'));
+  });
+
+  it('degrades consumers of a tier whose only member is a swept discovery row', () => {
+    // Uses the databaseManager singleton rather than an :memory: handle like
+    // the sibling tests: the repositories exercised here (modelTiers,
+    // projects, projectDefaults, sessions) are singleton-bound and cannot be
+    // pointed at an ad-hoc db.
+    const db = databaseManager.get();
+    db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
+    insertDiscoveryRow(db, 'xai-default', 'claude-opus-5');
+    const tier = modelTiers.create({
+      name: 'Swept sole member',
+      members: [{ providerId: 'xai-default', modelId: 'claude-opus-5', position: 0 }],
+    });
+    const tierRef = buildTierRef(tier.id);
+    const project = projects.create('Sweep tier consumers', '/tmp/sweep-tier-consumers');
+    projectDefaults.upsert(project.id, { model: tierRef, providerId: null });
+    const session = sessions.create(project.id, 'Sweep tier session', 'Later', {
+      status: 'scheduled', model: tierRef,
+    });
+
+    sweepNonGrokDiscoveredModelsOnce(db);
+
+    expect(projectDefaults.getByProjectId(project.id)).toMatchObject({ model: null, providerId: null });
+    expect(sessions.getById(session.id)).toMatchObject({ model: null, providerId: null });
+    expect(markerExists(db)).toBe(true);
+  });
+
+  it('rolls back soft-removal and the marker when degrade throws', () => {
+    const db = sweepDb();
+    try {
+      expect(() => sweepNonGrokDiscoveredModelsOnce(db, {
+        degrade: () => { throw new Error('degrade failed'); },
+      })).toThrow('degrade failed');
+      expect(getModels(db, 'xai-default')).toHaveLength(60);
+      expect(markerExists(db)).toBe(false);
     } finally {
       db.close();
     }

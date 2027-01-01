@@ -1,7 +1,12 @@
 import { spawn } from 'child_process';
 import { normalizeModelIds } from '../agents/adapters/grokAcpEventMapper.js';
+import { isGrokModelId, GROK_DISCOVERY_DESCRIPTION } from './grokModelIdentity.js';
 
 export const XAI_PROVIDER_ID = 'xai-default';
+// Re-exported so existing importers keep one discovery entry point; the
+// definitions live in the import-free leaf module shared with the migration
+// sweep.
+export { isGrokModelId, GROK_DISCOVERY_DESCRIPTION };
 const NEGATIVE_TTL_MS = 60_000;
 let negativeUntil = 0;
 
@@ -16,12 +21,13 @@ let negativeUntil = 0;
 export function parseGrokModelsOutput(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return [];
+  const keep = (raw) => normalizeModelIds(raw).filter(isGrokModelId);
   try {
     const parsed = JSON.parse(trimmed);
     const list = Array.isArray(parsed)
       ? parsed
       : (parsed.models || parsed.availableModels || parsed.data || []);
-    return normalizeModelIds(list);
+    return keep(list);
   } catch {
     const ids = [];
     // Real CLI output (grok 1.0.70) is prose banners plus model rows that
@@ -39,7 +45,7 @@ export function parseGrokModelsOutput(text) {
       const match = line.match(/^[\s>*·•-]*\s*([A-Za-z0-9][A-Za-z0-9._:-]{0,80})\s*(?:\(\s*default\s*\))?\s*$/);
       if (match) ids.push(match[1]);
     }
-    return normalizeModelIds(ids);
+    return keep(ids);
   }
 }
 
@@ -109,12 +115,13 @@ export function upsertGrokModels(modelProviders, modelIds) {
   }
   const added = [];
   for (const modelId of modelIds) {
+    if (!isGrokModelId(modelId)) continue;
     if (existing.has(modelId)) continue;
     try {
       modelProviders.addModel(XAI_PROVIDER_ID, {
         modelId,
         displayName: modelId,
-        description: 'Reported by the local Grok Build CLI',
+        description: GROK_DISCOVERY_DESCRIPTION,
         tier: 'custom',
       });
       existing.add(modelId);

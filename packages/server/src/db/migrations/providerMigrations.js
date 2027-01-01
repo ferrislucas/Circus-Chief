@@ -3,6 +3,7 @@ import {
   backfillBuiltInOpenAIAttribution,
   dedupeActiveProviderModelIdentities,
   disableOlderLifecycleModelsOnce,
+  sweepNonGrokDiscoveredModelsOnce,
   seedBuiltInFable5,
   seedBuiltInMetaProvider,
   seedBuiltInXaiProvider,
@@ -310,5 +311,9 @@ export const providerMigrations = [
     // user's later re-enable decision is never overwritten.
     name: 'provider-models-disable-older-lifecycle-once',
     up(db) { disableOlderLifecycleModelsOnce(db); },
+  },
+  {
+    name: 'provider-models-sweep-non-grok-discovered-once',
+    up(db) { sweepNonGrokDiscoveredModelsOnce(db); },
   },
 ];
