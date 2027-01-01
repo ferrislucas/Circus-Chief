@@ -20,7 +20,10 @@ function resolveExplicitOwningProvider(modelId, providerId) {
   if (!providerId) return null;
   const provider = modelProviders.getById(providerId);
   if (!provider) return null;
-  const ownsModel = provider.models?.some((model) => model.modelId === modelId);
+  // Historical rows retain ownership for persisted concrete bindings even after
+  // removal from the active catalog. Tier eligibility is validated separately.
+  const ownsModel = provider.models?.some((model) => model.modelId === modelId)
+    || modelProviders.getHistoricalModel?.(providerId, modelId);
   return ownsModel ? provider : null;
 }
 
