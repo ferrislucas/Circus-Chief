@@ -19,12 +19,13 @@ export const isGrokModelId = (id) => typeof id === 'string' && /^grok-/.test(id)
 export function parseGrokModelsOutput(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return [];
+  const keep = (raw) => normalizeModelIds(raw).filter(isGrokModelId);
   try {
     const parsed = JSON.parse(trimmed);
     const list = Array.isArray(parsed)
       ? parsed
       : (parsed.models || parsed.availableModels || parsed.data || []);
-    return normalizeModelIds(list);
+    return keep(list);
   } catch {
     const ids = [];
     // Real CLI output (grok 1.0.70) is prose banners plus model rows that
@@ -42,7 +43,7 @@ export function parseGrokModelsOutput(text) {
       const match = line.match(/^[\s>*·•-]*\s*([A-Za-z0-9][A-Za-z0-9._:-]{0,80})\s*(?:\(\s*default\s*\))?\s*$/);
       if (match) ids.push(match[1]);
     }
-    return normalizeModelIds(ids);
+    return keep(ids);
   }
 }
 
