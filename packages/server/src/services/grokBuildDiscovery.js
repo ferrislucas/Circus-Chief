@@ -1,13 +1,14 @@
 import { spawn } from 'child_process';
 import { normalizeModelIds } from '../agents/adapters/grokAcpEventMapper.js';
+import { isGrokModelId, GROK_DISCOVERY_DESCRIPTION } from './grokModelIdentity.js';
 
 export const XAI_PROVIDER_ID = 'xai-default';
-export const GROK_DISCOVERY_DESCRIPTION = 'Reported by the local Grok Build CLI';
+// Re-exported so existing importers keep one discovery entry point; the
+// definitions live in the import-free leaf module shared with the migration
+// sweep.
+export { isGrokModelId, GROK_DISCOVERY_DESCRIPTION };
 const NEGATIVE_TTL_MS = 60_000;
 let negativeUntil = 0;
-
-/** FRD FR-1: the single Grok-model predicate. Case-sensitive by design (FRD §8). */
-export const isGrokModelId = (id) => typeof id === 'string' && /^grok-/.test(id);
 
 /**
  * Parse `grok models` output. Accepts a JSON array or object with a models

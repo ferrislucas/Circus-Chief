@@ -3,7 +3,8 @@ import { CLAUDE_MODELS, OPENAI_MODELS, MUSE_MODELS } from '@circuschief/shared';
 import { getTableSql } from './migrationUtils.js';
 import { BUILT_IN_OPENAI_COMMIT_ATTRIBUTION } from '../seedBaselineData.js';
 import { logger } from '../../logger.js';
-import { isGrokModelId, GROK_DISCOVERY_DESCRIPTION } from '../../services/grokBuildDiscovery.js';
+// Leaf constants only: migrations must not load the discovery probe machinery.
+import { isGrokModelId, GROK_DISCOVERY_DESCRIPTION } from '../../services/grokModelIdentity.js';
 import { degradeReferencesToEmptiedTiersIn } from '../../services/tierReferenceDegradation.js';
 
 const ANTHROPIC_PROVIDER_ID = 'anthropic-default';

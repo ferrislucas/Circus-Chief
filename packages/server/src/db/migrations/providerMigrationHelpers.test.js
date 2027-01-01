@@ -8,7 +8,7 @@ import { seedBuiltInAnthropicProvider, seedBuiltInMetaProvider, seedBuiltInXaiPr
 import { allMigrations } from './index.js';
 import { seedBaselineData } from '../seedBaselineData.js';
 import { getModels } from '../providerModelOperations.js';
-import { GROK_DISCOVERY_DESCRIPTION } from '../../services/grokBuildDiscovery.js';
+import { GROK_DISCOVERY_DESCRIPTION } from '../../services/grokModelIdentity.js';
 import { logger } from '../../logger.js';
 import { databaseManager } from '../DatabaseManager.js';
 import {
@@ -728,14 +728,33 @@ describe('sweepNonGrokDiscoveredModelsOnce', () => {
     }
   });
 
-  it('registers the sweep after removed_at and app_settings exist', () => {
+  it('registers the sweep after every table and column its degradation SQL reads', () => {
     const names = allMigrations.map((m) => m.name);
-    const sweepAt = names.indexOf('provider-models-sweep-non-grok-discovered-once');
-    expect(sweepAt).toBeGreaterThan(names.indexOf('provider-models-add-removed-at'));
-    expect(sweepAt).toBeGreaterThan(names.indexOf('app_settings-create-table'));
+    // Assert each index is real: a misspelled dependency name would otherwise
+    // yield -1 and pass the ordering check trivially.
+    const at = (name) => {
+      const index = names.indexOf(name);
+      expect(index, `migration "${name}" must be registered`).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const sweepAt = at('provider-models-sweep-non-grok-discovered-once');
+    expect(sweepAt).toBeGreaterThan(at('provider-models-add-removed-at'));
+    expect(sweepAt).toBeGreaterThan(at('app_settings-create-table'));
+    // The sweep degrades emptied tiers in the same transaction, so on an
+    // upgraded DB (migrations run before schema.sql is applied) it must land
+    // after the tier tables and the session/template/lane/defaults pair columns
+    // exist. migratedDb() above applies schema.sql first, so no behavioural
+    // test here can catch a bad reorder -- these assertions are the only guard.
+    expect(sweepAt).toBeGreaterThan(at('model_tiers-create-tables'));
+    expect(sweepAt).toBeGreaterThan(at('sessions-add-resolved_model'));
+    expect(sweepAt).toBeGreaterThan(at('model-tiers-provider-pair-columns'));
   });
 
   it('degrades consumers of a tier whose only member is a swept discovery row', () => {
+    // Uses the databaseManager singleton rather than an :memory: handle like
+    // the sibling tests: the repositories exercised here (modelTiers,
+    // projects, projectDefaults, sessions) are singleton-bound and cannot be
+    // pointed at an ad-hoc db.
     const db = databaseManager.get();
     db.prepare('DELETE FROM app_settings WHERE key = ?').run(SWEEP_MARKER);
     insertDiscoveryRow(db, 'xai-default', 'claude-opus-5');

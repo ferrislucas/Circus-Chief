@@ -239,8 +239,16 @@ export function findReferencedTierIds(db) {
 }
 
 /**
- * Match `isExactTierMemberValid` against the given db handle so migrations
- * can repair snapshots without importing DatabaseManager or tierIdentity.
+ * db-handle form of `isExactTierMemberValid` (tierIdentity.js) so migrations can
+ * repair snapshots without importing DatabaseManager. Same eligibility rules as
+ * the repository version — provider exists and is enabled, and it owns an
+ * enabled, non-removed row for the model id — with ONE deliberate addition: a
+ * `tier::`-prefixed model id is never a valid concrete member. The sweep runs
+ * before `provider-models-reserve-tier-reference-prefix` normalizes any such
+ * row, and a model id that collides with the tier reference sentinel must not
+ * validate (same guard as `getProvidersByIds` in providerModelOperations.js).
+ *
+ * Keep the two predicates in sync when eligibility rules change.
  */
 function isExactTierMemberValidIn(db, providerId, modelId) {
   if (!providerId || !modelId) return false;
