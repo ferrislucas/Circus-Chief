@@ -69,6 +69,11 @@ CMD ["circuschief", "--host", "0.0.0.0", "--auth-file", "/run/secrets/circuschie
   localhost.
 - **Permissions.** `chmod 600` the file; looser permissions log a warning.
 
+
+## Agent REST calls
+
+When Basic auth is enabled, the server also mints a process-lifetime random token at startup and stores it only in `process.env.CIRCUSCHIEF_AGENT_TOKEN`. Agent child processes inherit the environment. The system-prompt curl examples include `-H "Authorization: Bearer $CIRCUSCHIEF_AGENT_TOKEN"`, so the shell expands the token at runtime and the secret never appears in the prompt text. The middleware accepts either a valid Basic credential or a matching Bearer token. Restarting the server invalidates the token.
+
 ## Security notes
 
 - **Pair with TLS beyond localhost.** Basic sends base64 (reversible)

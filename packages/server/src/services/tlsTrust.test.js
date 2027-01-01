@@ -94,3 +94,32 @@ describe('self-signed curl trust', () => {
     expect(docs).toContain('verify=False');
   });
 });
+
+describe('agent token curl prefix', () => {
+  afterEach(() => {
+    delete process.env.CIRCUSCHIEF_AGENT_TOKEN;
+    delete process.env.CIRCUSCHIEF_API_URL;
+    delete process.env.CIRCUSCHIEF_CA_CERT;
+    delete process.env.CIRCUSCHIEF_SECURE;
+  });
+
+  it('adds Bearer header when agent token is set', () => {
+    process.env.CIRCUSCHIEF_AGENT_TOKEN = 'secret-token';
+    expect(getApiCurlCommand()).toBe('curl -H "Authorization: Bearer $CIRCUSCHIEF_AGENT_TOKEN"');
+  });
+
+  it('combines cacert and Bearer when both are needed', () => {
+    process.env.CIRCUSCHIEF_SECURE = '1';
+    process.env.CIRCUSCHIEF_CA_CERT = '/srv/tls/cert.pem';
+    process.env.PORT = '5000';
+    process.env.CIRCUSCHIEF_AGENT_TOKEN = 'secret-token';
+    expect(getApiCurlCommand()).toBe(
+      "curl --cacert '/srv/tls/cert.pem' -H \"Authorization: Bearer $CIRCUSCHIEF_AGENT_TOKEN\""
+    );
+  });
+
+  it('omits Bearer when no token is set', () => {
+    delete process.env.CIRCUSCHIEF_AGENT_TOKEN;
+    expect(getApiCurlCommand()).toBe('curl');
+  });
+});

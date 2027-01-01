@@ -40,8 +40,14 @@ export function needsSelfSignedTrust() {
  * @returns {string} e.g. `curl` or `curl --cacert '/path/to/cert.pem'`
  */
 export function getApiCurlCommand() {
-  if (!needsSelfSignedTrust()) return 'curl';
-  return `curl --cacert ${shellQuote(process.env.CIRCUSCHIEF_CA_CERT)}`;
+  const parts = ['curl'];
+  if (needsSelfSignedTrust()) {
+    parts.push(`--cacert ${shellQuote(process.env.CIRCUSCHIEF_CA_CERT)}`);
+  }
+  if (process.env.CIRCUSCHIEF_AGENT_TOKEN) {
+    parts.push('-H "Authorization: Bearer $CIRCUSCHIEF_AGENT_TOKEN"');
+  }
+  return parts.join(' ');
 }
 
 /**

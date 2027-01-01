@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { createServer as createHttpServer } from 'http';
 import { createServer as createHttpsServer } from 'https';
 import { execSync } from 'child_process';
@@ -67,6 +68,11 @@ try {
 }
 if (authConfig) {
   console.log(`Basic auth enabled (file: ${authConfig.path})`);
+  // Mint a process-lifetime token for agent REST calls. It is inherited by
+  // child processes via the environment and never written to disk or the
+  // system prompt. Restarting the server invalidates it.
+  process.env.CIRCUSCHIEF_AGENT_TOKEN = randomBytes(32).toString('base64url');
+  console.log('Agent API token minted (in-memory only)');
 }
 process.env.PORT = String(port);
 // Publish the effective bind address (--host flag or loopback default) so

@@ -195,7 +195,17 @@ export function createAuthMiddleware(authConfig) {
   }
   return async (req, res, next) => {
     try {
-      const user = await verifyBasicHeader(authConfig.users, req.headers.authorization);
+      // Agent processes inherit CIRCUSCHIEF_AGENT_TOKEN and present it as a Bearer token.
+      // Accept that path without consulting the htpasswd file.
+      const agentToken = process.env.CIRCUSCHIEF_AGENT_TOKEN;
+      const header = req.headers.authorization;
+      if (agentToken && header === `Bearer ${agentToken}`) {
+        req.authUser = 'agent';
+        next();
+        return;
+      }
+
+      const user = await verifyBasicHeader(authConfig.users, header);
       if (!user) {
         unauthorized(res);
         return;

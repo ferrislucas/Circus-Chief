@@ -298,3 +298,55 @@ describe('createAuthMiddleware', () => {
     expect(res.headers['www-authenticate']).toBeUndefined();
   });
 });
+
+describe('agent bearer token', () => {
+  let users;
+  const TOKEN = 'test-agent-token-abc123';
+
+  beforeEach(() => {
+    users = new Map([['alice', bcrypt.hashSync(PASSWORD, 4)]]);
+    process.env.CIRCUSCHIEF_AGENT_TOKEN = TOKEN;
+  });
+
+  afterEach(() => {
+    delete process.env.CIRCUSCHIEF_AGENT_TOKEN;
+  });
+
+  function authedApp() {
+    const app = express();
+    app.use(createAuthMiddleware({ users }));
+    app.get('/api/projects', (_req, res) => res.json({ ok: true, user: _req.authUser }));
+    return app;
+  }
+
+  it('accepts a matching Bearer token and sets authUser to agent', async () => {
+    const res = await request(authedApp())
+      .get('/api/projects')
+      .set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, user: 'agent' });
+  });
+
+  it('rejects a wrong Bearer token with 401', async () => {
+    const res = await request(authedApp())
+      .get('/api/projects')
+      .set('Authorization', 'Bearer wrong-token');
+    expect(res.status).toBe(401);
+  });
+
+  it('rejects Bearer when no agent token is minted', async () => {
+    delete process.env.CIRCUSCHIEF_AGENT_TOKEN;
+    const res = await request(authedApp())
+      .get('/api/projects')
+      .set('Authorization', `Bearer ${TOKEN}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('still accepts valid Basic credentials when a token is minted', async () => {
+    const res = await request(authedApp())
+      .get('/api/projects')
+      .set('Authorization', basicHeader('alice', PASSWORD));
+    expect(res.status).toBe(200);
+    expect(res.body.user).toBe('alice');
+  });
+});
